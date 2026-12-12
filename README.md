@@ -20,7 +20,7 @@ harness new --with aod@latest              # a house with Area Occupancy Detecti
 harness new --profile family --with custom_components/my_thing
 ```
 
-To run it without installing it: `uvx --from ha-harness harness profiles`.
+To run it without installing it: `uvx ha-harness profiles`.
 
 Instances are created under `instances/` in the directory you run from, so run
 it from your integration's repo.

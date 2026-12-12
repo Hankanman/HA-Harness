@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+import importlib
 import importlib.util
 from pathlib import Path
 import re
@@ -29,6 +30,15 @@ def test_both_release_pins_are_the_same_home_assistant() -> None:
     }
     assert set(pins) == {"homeassistant", "pytest-homeassistant"}
     assert len(set(pins.values())) == 1
+
+
+def test_every_command_it_installs_runs_the_cli() -> None:
+    """The package is ``ha-harness``, so ``uvx ha-harness`` has to find a command."""
+    scripts = _project()["scripts"]
+    assert set(scripts) == {"harness", "ha-harness"}
+    for target in scripts.values():
+        module, _, name = target.partition(":")
+        assert callable(getattr(importlib.import_module(module), name))
 
 
 _release_spec = importlib.util.spec_from_file_location(

@@ -22,11 +22,11 @@ uv tool install ha-harness        # or: pipx install ha-harness
 harness --help
 ```
 
-To run it without installing it, name the command:
+To run it without installing it, the command is named after the package:
 
 ```bash
-uvx --from ha-harness harness --help
-uvx --from ha-harness@2026.12.0 harness --help   # a particular release
+uvx ha-harness --help
+uvx ha-harness@2026.12.0 --help   # a particular release
 ```
 
 The rest of these docs write `harness`.
