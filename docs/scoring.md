@@ -23,8 +23,9 @@ plugin that names an occupancy entity is used (`aod`:
 
 The entity is `on` for occupied and anything else for empty. Time it was
 `unavailable` or `unknown`, and time before its first recorded state, are not
-scored. Check the template against an entity id that exists: in 2026.12.0 one
-that matches nothing scores a table of zeros rather than an error.
+scored. An area whose entity has no history in the recorder (a mistyped
+`--entity`, say) is left out with a warning naming the entity, and if none of
+them has any, `score` fails rather than print a table of zeros.
 
 ## What is scored
 
@@ -52,14 +53,16 @@ writes were lost), `score` warns that it is holding each area's last state.
 | `prec` | Share of the time it said occupied that someone was. |
 | `clears/d` | Times a day it went off for a minute or more on someone still there. A stretch off from the start of a visit is detection delay, not a clear. |
 | `phantom h` | Hours it said occupied with nobody there, more than ten minutes after the last person left. |
-| `clear lag`, `p90` | Median and 90th percentile time it stayed on after someone left (0 if it was already off; lags over two hours are left out). |
-| `detect` | Median time to come on after someone walked in (0 if it was already on; over two hours left out). |
+| `clear lag`, `p90` | Median and 90th percentile (nearest rank) time it stayed on after someone left. Only visits it was still on for when they left count: going off early is a clear, not a lag. Lags over two hours are left out. |
+| `detect` | Median time to come on after someone walked into an empty room it showed as empty, counting only an `on` during that visit (0 if it came on at that moment). A room it already showed occupied, or one it only noticed after they left, adds no sample; over two hours is left out. |
 
 The `all areas` row weights `acc` by hours, adds up `phantom h`, and gives
 `clears/d` for the house as a whole.
 
 `--json` prints one object per area with `area`, `hours`, `occupied_hours`,
-`accuracy`, `recall`, `precision` (fractions, 0 to 1), `false_clears`,
+`accuracy`, `recall`, `precision` (fractions, 0 to 1, or `null` where there is
+nothing to divide by: recall for an area never occupied, precision for an
+entity that never said occupied, shown as `-` in the table), `false_clears`,
 `false_clears_per_day`, `phantom_hours`, and `clear_lag_median`,
 `clear_lag_p90` and `detect_lag_median` (seconds, or `null`).
 
@@ -94,13 +97,15 @@ harness score --name damp --washing 'sensor.{area}_detected_activity'
 
 | Column | Meaning |
 | --- | --- |
-| `washes`, `named`, `missed` | Showers and baths there were, how many it named by their own name at some point while they went on, and the rest. |
+| `washes`, `detected`, `missed` | Showers and baths there were, how many it named by their own name for at least ten seconds while they went on, and the rest. |
 | `delay` | Median time from a wash starting to being named. |
-| `visits`, `mistaken`, `share` | Short visits (20 minutes or less) that were not a wash, how many it named a shower or a bath, and that as a share. |
+| `visits`, `mistaken`, `share` | Short visits (20 minutes or less) that were not a wash, how many it began naming a shower or a bath during, and that as a share. Still saying `showering` from the wash before is that wash's lag, not a mistake. |
 
-Only areas with a wash and the entity's history get a row. `--washing` ignores
-`--entity` and `--min-visit`. In its JSON the table's `named` is `detected`
-and the table's `mistaken` is `named`.
+Only areas with a wash and the entity's history get a row, and time the entity
+was `unavailable` is not scored. `--washing` refuses `--entity` and
+`--min-visit`, which belong to the occupancy score. The JSON keys are the
+table's columns: `detected`, `mistaken` and `mistaken_share`. With nothing to
+score, `--json` prints `[]` and exits 0; the table form says so and exits 1.
 
 A room is damp by `damp:` in its [profile file](houses.md#rooms): percentage
 points its humidity sits above a dry room's all day. Only humidity is
