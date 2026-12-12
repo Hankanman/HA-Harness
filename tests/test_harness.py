@@ -1130,12 +1130,13 @@ class TestSimulate:
             json.loads(line)
             for line in (tmp_path / score.TRUTH_FILE).read_text().splitlines()
         ]
-        (window,) = [r["window"] for r in records if "window" in r]
+        windows = [r["window"] for r in records if "window" in r]
         gaps = [r["gap"] for r in records if "gap" in r]
-        # The first write (at the window's start) failed: no truth from
-        # then until the next write to the same helper landed.
-        assert gaps[0][0] == window[0]
-        assert gaps[0][1] < window[1]
+        # The first write (at the start) failed: no truth from then until the
+        # next write to the same helper landed. Coverage grows as changes are
+        # driven, so the run's extent is its first start to its last end.
+        assert gaps[0][0] == windows[0][0]
+        assert gaps[0][1] < windows[-1][1]
         assert client.calls
 
     def test_stopping_with_sigterm_closes_the_truth_like_ctrl_c(
@@ -1690,3 +1691,82 @@ class TestFaultStreams:
 
     def test_another_seed_gives_other_dropouts(self) -> None:
         assert self._dropouts(5) != self._dropouts(6)
+
+
+class TestTruthCoverage:
+    """The truth covers what was driven, however the run ended."""
+
+    @staticmethod
+    def _records(tmp_path) -> list[dict]:
+        return [
+            json.loads(line)
+            for line in (tmp_path / score.TRUTH_FILE).read_text().splitlines()
+        ]
+
+    def _run(self, tmp_path, monkeypatch: pytest.MonkeyPatch, *, ends_by: str) -> None:
+        clock = FakeClock()
+        # Time moves with the fake clock, as it does for a real run.
+        monkeypatch.setattr(
+            simulate.dt_util,
+            "utcnow",
+            lambda: FIXED_END + timedelta(seconds=clock.now),
+        )
+        instance = TestSimulate._minimal()  # noqa: SLF001
+        instance.path = tmp_path
+        instance.client = FakeClient
+        driven = {"changes": 0}
+
+        class Killed(BaseException):
+            """Stands in for SIGKILL: nothing after it runs."""
+
+        def sleep(seconds: float) -> None:
+            clock.sleep(seconds)
+            driven["changes"] += 1
+            if ends_by == "killed" and driven["changes"] > 30:
+                raise Killed
+
+        if ends_by == "killed":
+            # A kill gives the run no chance to write its closing gap.
+            monkeypatch.setattr(score.TruthLog, "gap", lambda *_a, **_k: None)
+            with pytest.raises(Killed):
+                simulate.run(
+                    instance,
+                    hours=24,
+                    speed=1,
+                    seed="c",
+                    log=lambda _line: None,
+                    sleep=sleep,
+                    clock=clock,
+                )
+        else:
+            simulate.run(
+                instance,
+                hours=1,
+                speed=1,
+                seed="c",
+                log=lambda _line: None,
+                sleep=sleep,
+                clock=clock,
+            )
+
+    def test_a_run_killed_outright_does_not_claim_the_rest_of_the_day(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._run(tmp_path, monkeypatch, ends_by="killed")
+
+        truth = score.read_truth(tmp_path / score.TRUTH_FILE)
+        (first, *_) = truth.covered
+        last_end = max(b for _, b in truth.covered)
+        # A day was planned; only what was driven (well under it) is covered.
+        assert last_end - first[0] < timedelta(hours=2)
+        assert last_end > first[0]
+
+    def test_a_run_that_ends_by_itself_covers_what_it_drove_to_its_end(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._run(tmp_path, monkeypatch, ends_by="finishing")
+
+        truth = score.read_truth(tmp_path / score.TRUTH_FILE)
+        (span,) = truth.covered
+        assert span[0] == FIXED_END
+        assert span[1] > FIXED_END

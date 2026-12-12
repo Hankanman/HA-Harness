@@ -243,6 +243,7 @@ def plan(
     household_seed: str | None = None,
     carry_state: bool = False,
     truth: TruthLog | None = None,
+    cover: bool = True,
 ) -> list[Change]:
     """Every change over the coming hours, in order.
 
@@ -262,6 +263,9 @@ def plan(
             left as they are rather than reset.
         truth: Where to record each area's real occupancy over the plan,
             for ``harness score``.
+        cover: Whether to record the whole plan as covered by the truth. A
+            live run says no and records coverage as it drives the changes,
+            so what it never got to (it was killed) isn't claimed.
 
     Returns:
         The changes, oldest first. Unless ``carry_state``, the first
@@ -289,7 +293,7 @@ def plan(
         changes += _household_changes(
             profile, start=start, end=end, time_zone=time_zone, seed=lives
         )
-    if truth is not None:
+    if truth is not None and cover:
         truth.window(start, end)
     for area in profile.areas:
         generated = histories[area.slug]
@@ -375,6 +379,10 @@ WINDOW_HOURS = 24.0
 #: Seconds between looks at the pause switch.
 PAUSE_CHECK_SECONDS = 10.0
 
+#: How often, in plan time, a live run records the truth as covered up to
+#: what it has driven.
+COVER_EVERY = timedelta(minutes=1)
+
 #: Give up once Home Assistant has been unreachable this long, so a
 #: companion doesn't outlive a crashed instance.
 GIVE_UP_SECONDS = 300.0
@@ -390,6 +398,7 @@ def _windows(
     household_seed: str | None = None,
     carry_state: bool = False,
     truth: TruthLog | None = None,
+    cover: bool = True,
 ) -> Iterator[Change]:
     """The plan, a window at a time, for ``hours`` or without end.
 
@@ -411,6 +420,7 @@ def _windows(
             household_seed=lives,
             carry_state=carry_state or window > 0,
             truth=truth,
+            cover=cover,
         )
         window += 1
 
@@ -490,6 +500,8 @@ def run(
     applied = 0
     paused = False
     paused_at: datetime | None = None
+    # How far the truth has been told it holds, for a live run.
+    covered_to = start
     failing_since: float | None = None
     # Helpers whose last write failed, and since when (sim time): the
     # truth isn't what they show until a later write to them lands.
@@ -515,6 +527,9 @@ def run(
             # them rather than resetting the house at the first window.
             carry_state=int(instance.meta.get("days") or 0) > 0,
             truth=truth,
+            # Coverage grows as changes are driven (below), so a run killed
+            # outright can't leave the truth claiming the rest of the day.
+            cover=False,
         ):
             due = (change.at - start).total_seconds() / speed
             wait = due - (clock() - wall_start)
@@ -544,6 +559,9 @@ def run(
                         truth.gap(paused_at, change.at)
                 client.set_state(change.knob, change.state)
                 applied += 1
+                if truth is not None and change.at - covered_to >= COVER_EVERY:
+                    truth.window(covered_to, change.at)
+                    covered_to = change.at
                 failing_since = None
                 since = failed.pop(change.knob, None)
                 if truth is not None and since is not None:
@@ -563,10 +581,12 @@ def run(
     finally:
         if truth is not None:
             # The plan ran ahead of the clock; what wasn't driven isn't truth.
-            stopped = paused_at if paused else dt_util.utcnow()
+            stopped = (paused_at or dt_util.utcnow()) if paused else dt_util.utcnow()
             if failed:
                 # A helper still wrong when playback ended: no truth since.
                 stopped = min(stopped, *failed.values())
+            if stopped > covered_to:
+                truth.window(covered_to, stopped)
             truth.gap(stopped, stopped + timedelta(days=3650))
         if previous is not None:
             _ = signal.signal(signal.SIGTERM, previous)

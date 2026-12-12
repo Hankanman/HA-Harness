@@ -142,7 +142,9 @@ and skips record types it doesn't know. A sensor's own on-spans are not in the
 truth; they are in the recorder. A grader of your own works out "sensor off
 while occupied" and "sensor on while empty" from the two.
 
-`harness stop` ends the live simulation the way Ctrl-C does, closing the truth
-where the simulation stopped. A simulation killed outright or crashed cannot:
-its truth goes on claiming the planned day, and a later start plans over it.
-Score a simulating instance while it is still running.
+The live simulation records the truth as covered up to what it has driven, a
+minute of plan time at a time, so a simulation that is killed outright or
+crashes leaves the truth covering what it did, not the day it had planned. A
+clean stop (`harness stop`, Ctrl-C) also closes the truth where it stopped.
+Occupancy the plan wrote beyond what was driven is ignored, as only covered
+time is scored.
