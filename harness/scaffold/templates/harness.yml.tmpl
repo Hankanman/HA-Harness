@@ -1,0 +1,25 @@
+name: Harness
+
+# Builds a lived-in house around the integration, starts real Home Assistant
+# with it, and checks the integration sets up. Runs on every push.
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  harness:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+      - name: Build the house and start Home Assistant
+        run: uvx --from ha-harness harness new --name ci --days 2 --detach --no-simulate
+      - name: Check the integration set up
+        run: uvx --from ha-harness harness info --name ci
+{{score_step}}      - name: Show the log if it failed
+        if: failure()
+        run: tail -n 100 instances/ci/home-assistant.log

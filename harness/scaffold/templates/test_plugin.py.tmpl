@@ -1,0 +1,33 @@
+"""The plugin seeds a sensible entry for every house the harness ships.
+
+Run with: uvx --with ha-harness --with pytest pytest
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from harness import plugins
+from harness.plugins import BuildContext
+from harness.profiles import PROFILES, get_profile
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def test_the_plugin_loads_from_pyproject() -> None:
+    found = plugins.available(ROOT)
+    assert found["{{short}}"].name == "{{short}}"
+    assert plugins.default_integrations(ROOT) == ["{{short}}"]
+
+
+@pytest.mark.parametrize("profile", sorted(PROFILES))
+def test_it_seeds_an_entry_for_every_house(profile: str, tmp_path: Path) -> None:
+    plugin = plugins.available(ROOT)["{{short}}"]
+    context = BuildContext(
+        config_dir=tmp_path,
+        profile=get_profile(profile),
+        code_dir=tmp_path / "custom_components",
+    )
+    (entry,) = plugin.configure(context).entries
+    assert entry["domain"] == "{{domain}}"

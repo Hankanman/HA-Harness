@@ -24,6 +24,7 @@ from .commands import (
     cmd_new,
     cmd_plugins,
     cmd_restore,
+    cmd_scaffold,
     cmd_snapshot,
     cmd_snapshots,
     cmd_start,
@@ -153,6 +154,57 @@ def _add_others(subparsers: Subparsers) -> None:
         "plugins", help="list the integrations the harness can set up"
     )
     plugin_list.set_defaults(func=cmd_plugins)
+
+    scaffold = subparsers.add_parser(
+        "scaffold",
+        help="start a new custom integration, wired for the harness",
+        description=(
+            "Ask a few questions (or take them as flags) and write a working "
+            "custom integration with its harness plugin. Run with --yes for the "
+            "defaults."
+        ),
+    )
+    _ = scaffold.add_argument(
+        "domain", nargs="?", help="the integration's domain, like my_thing"
+    )
+    _ = scaffold.add_argument("--name", help="the name people see")
+    _ = scaffold.add_argument("--github", help="your GitHub handle")
+    _ = scaffold.add_argument(
+        "--behaviour", choices=["occupancy", "blank"], help="what it starts as"
+    )
+    _ = scaffold.add_argument(
+        "--platform",
+        action="append",
+        choices=["sensor", "binary_sensor", "switch"],
+        help="a platform, for a blank integration (repeat for more)",
+    )
+    for flag, text in (
+        ("options-flow", "an options flow"),
+        ("tests", "tests of the plugin"),
+        ("ci", "a GitHub Actions workflow running the harness"),
+        ("hacs", "HACS support"),
+    ):
+        _ = scaffold.add_argument(
+            f"--{flag}",
+            dest=flag.replace("-", "_"),
+            action=argparse.BooleanOptionalAction,
+            default=None,
+            help=f"include {text}",
+        )
+    _ = scaffold.add_argument(
+        "--license", choices=["mit", "none"], help="the licence file"
+    )
+    _ = scaffold.add_argument(
+        "--dir", help="where to write it (default: ./<domain with dashes>)"
+    )
+    _ = scaffold.add_argument("--git", action="store_true", help="run git init there")
+    _ = scaffold.add_argument(
+        "--force", action="store_true", help="write into a directory that isn't empty"
+    )
+    _ = scaffold.add_argument(
+        "--yes", "-y", action="store_true", help="don't ask: use flags and defaults"
+    )
+    scaffold.set_defaults(func=cmd_scaffold)
 
 
 def build_parser(available: dict[str, Plugin] | None = None) -> argparse.ArgumentParser:

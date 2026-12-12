@@ -1,0 +1,27 @@
+"""A placeholder binary sensor. TODO: make it report something real."""
+
+from __future__ import annotations
+
+from homeassistant.components.binary_sensor import BinarySensorEntity
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+
+
+async def async_setup_entry(
+    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+) -> None:
+    """Add the entity."""
+    async_add_entities([Example(entry)])
+
+
+class Example(BinarySensorEntity):
+    """Always off."""
+
+    _attr_should_poll = False
+    _attr_name = "{{name}} example"
+
+    def __init__(self, entry: ConfigEntry) -> None:
+        """Set up."""
+        self._attr_unique_id = f"{entry.entry_id}_binary_sensor"
+        self._attr_is_on = False

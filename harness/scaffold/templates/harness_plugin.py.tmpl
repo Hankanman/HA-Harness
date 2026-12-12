@@ -1,0 +1,36 @@
+"""The harness plugin for {{name}}.
+
+Everything the harness needs to know about the integration. It is found through
+``[tool.harness.plugins]`` in ``pyproject.toml``. See
+https://haharness.dev/plugin-walkthrough/ for what each hook is for.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from harness import storage
+from harness.plugins import BuildContext, Configured, Plugin
+{{plugin_imports}}
+
+class {{class_name}}(Plugin):
+    """Sets {{name}} up for whichever house is being built."""
+
+    name = "{{short}}"  # what --with calls it, and the key in pyproject.toml
+    domain = "{{domain}}"  # the directory under custom_components/
+    title = "{{name}}"
+{{github_line}}
+    def configure(self, context: BuildContext) -> Configured:
+        """Seed the config entry, for this house, before Home Assistant starts."""
+{{configure_body}}
+        entry = storage.config_entry(self.domain, title=self.title, data=data)
+        return Configured(entries=[entry], meta={"entry_id": entry["entry_id"]})
+
+    def wait_until_ready(self, instance: Any, meta: Mapping[str, Any]) -> str:
+        """Wait for the entry to load, and say how it went."""
+        entry = instance.wait_for_config_entry(self.domain, meta.get("entry_id"))
+        return f"config entry {entry.get('state')}"
+{{occupancy_hook}}
+
+plugin = {{class_name}}()
