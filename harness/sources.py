@@ -310,13 +310,18 @@ def download_release(source: Source, domain: str, asset: str | None) -> Path:
             for item in release.get("assets", [])
             if asset is not None and item.get("name") == asset
         ),
-        release.get("zipball_url"),
+        None,
     )
-    if not url:
-        raise PluginError(
-            f"release {source.value} of {source.repo} has nothing to download"
-        )
     accept = "application/octet-stream"
+    if url is None:
+        # The source archive comes from the API, which refuses anything but
+        # its own media type; an asset is a plain file and takes any.
+        archive = release.get("zipball_url")
+        if not archive:
+            raise PluginError(
+                f"release {source.value} of {source.repo} has nothing to download"
+            )
+        url, accept = archive, "application/vnd.github+json"
     cached.mkdir(parents=True, exist_ok=True)
     _extract(_request(url, accept=accept), domain, code)
     return code
