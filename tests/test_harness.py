@@ -22,7 +22,9 @@ from pathlib import Path
 import signal
 import sqlite3
 import subprocess
+import sys
 import tarfile
+import time
 from unittest.mock import Mock
 
 import pytest
@@ -1123,3 +1125,79 @@ class TestCatchUp:
             passes += 1
             assert passes < 20
         assert passes >= 2
+
+
+class TestRecordedProcesses:
+    """The pids in ``harness.json`` are checked, not trusted.
+
+    After a reboot or a crash a pid can belong to something else of the user's.
+    """
+
+    @staticmethod
+    def _sleeper() -> subprocess.Popen:
+        return subprocess.Popen(["sleep", "300"])
+
+    def test_a_pid_that_is_another_process_is_not_the_instance(self, tmp_path) -> None:
+        made = bare(tmp_path / "inst")
+        other = self._sleeper()
+        try:
+            made.meta["pid"] = other.pid
+            made.meta["simulator_pid"] = other.pid
+            made.save()
+
+            assert not made.is_running()
+            assert not made.simulator_running()
+
+            # stop forgets the pid and leaves the process alone.
+            made.stop()
+            assert other.poll() is None, "an unrelated process was signalled"
+            assert instance_module.Instance.load(made.path).meta["pid"] is None
+            assert (
+                instance_module.Instance.load(made.path).meta["simulator_pid"] is None
+            )
+        finally:
+            other.kill()
+            other.wait()
+
+    def test_start_is_not_refused_by_a_stranger_holding_the_pid(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        made = bare(tmp_path / "inst")
+        other = self._sleeper()
+        try:
+            made.meta["pid"] = other.pid
+            made.save()
+            assert not made.is_running()
+        finally:
+            other.kill()
+            other.wait()
+
+    def test_the_process_the_harness_started_is_recognised(self, tmp_path) -> None:
+        made = bare(tmp_path / "inst")
+        # A stand-in with the command line the harness gives Home Assistant.
+        launch = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import time; time.sleep(300)",
+                "harness._launch",
+                str(made.path.absolute()),
+            ]
+        )
+        try:
+            # Until it has exec'd, a forked child still has our command line.
+            deadline = time.monotonic() + 5
+            while "harness._launch" not in (
+                instance_module.base.command_line(launch.pid) or ""
+            ):
+                assert time.monotonic() < deadline, "the stand-in never started"
+                time.sleep(0.05)
+            made.meta["pid"] = launch.pid
+            assert made.is_running()
+            # The same marker for another instance's directory is not this one.
+            elsewhere = bare(tmp_path / "other", port=8124)
+            elsewhere.meta["pid"] = launch.pid
+            assert not elsewhere.is_running()
+        finally:
+            launch.kill()
+            launch.wait()

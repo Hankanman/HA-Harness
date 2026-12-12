@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import subprocess
 from typing import Any
 
 from .. import plugins
@@ -31,6 +32,11 @@ DEFAULT_PASSWORD = "devpassword"
 #: The directory the ``harness`` package is in, put on the path of the
 #: processes the harness starts so they import the same harness.
 HARNESS_ROOT = Path(__file__).resolve().parents[2]
+
+#: What the command lines of the processes the harness starts hold, which is
+#: how a recorded pid is checked to still be one of them.
+LAUNCH_MODULE = "harness._launch"
+SIMULATOR_MARKER = "-m harness simulate"
 
 
 def child_environment() -> dict[str, str]:
@@ -75,6 +81,59 @@ def alive(pid: int) -> bool:
     except OSError:
         return False
     return True
+
+
+def command_line(pid: int) -> str | None:
+    """The command line a process was started with, or ``None``.
+
+    Read from ``/proc`` where there is one, else from ``ps`` (macOS).
+
+    Args:
+        pid: Process id.
+
+    Returns:
+        The arguments joined by spaces; ``None`` if there is no such process
+        or it can't be read.
+    """
+    try:
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        raw = b""
+    if raw:
+        return raw.replace(b"\0", b" ").decode("utf-8", "replace").strip()
+    if Path("/proc/self").exists():
+        return None  # Linux: a process that has gone, or is a zombie
+    result = subprocess.run(
+        ["ps", "-p", str(pid), "-o", "command="],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return result.stdout.strip() or None
+
+
+def is_started_by_harness(pid: int, marker: str, path: Path) -> bool:
+    """Whether a pid is the process the harness started for an instance.
+
+    ``harness.json`` records a bare pid. After a reboot or a crash that pid
+    can belong to anything of the user's, so a signal to it, or "already
+    running", would be about the wrong process. This looks at what the process
+    really is: its command line names the harness module it was launched with
+    and the instance directory.
+
+    Args:
+        pid: The recorded process id.
+        marker: What the harness's own command line holds
+            (``harness._launch``, or ``simulate``).
+        path: The instance directory.
+
+    Returns:
+        True if the process exists and is that process.
+    """
+    line = command_line(pid)
+    if line is None or marker not in line:
+        return False
+    return str(path) in line or str(path.absolute()) in line
 
 
 def free_port() -> int:

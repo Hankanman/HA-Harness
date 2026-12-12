@@ -202,7 +202,7 @@ Open the [terminal UI](tui.md) over the instances in `DIR` (default
 
 | File | What it is |
 | --- | --- |
-| `harness.json` | How it was built and its state: profile, integrations and their sources, days, seed, time zone, port, the tokens, and the pids of Home Assistant and the simulator. A directory without one is not an instance, and the harness refuses to delete it. |
+| `harness.json` | How it was built and its state: profile, integrations and their sources, days, seed, time zone, port, the tokens, and the pids of Home Assistant and the simulator (a pid is only believed while its process's command line is the harness's own, for that directory, so after a reboot a recycled pid is forgotten rather than signalled). A directory without one is not an instance, and the harness refuses to delete it. |
 | `configuration.yaml`, `.storage/` | Home Assistant's own configuration, generated. |
 | `custom_components/` | Each integration: a link for a local source, a copy for a release or a git ref, and a link to `harness_devices`. |
 | `profile.yaml` | A copy of the profile file it was built from, if it was. |
