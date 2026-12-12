@@ -1665,3 +1665,28 @@ class TestFetchingReleases:
     def test_a_corrupt_archive_is_a_clear_error(self, tmp_path) -> None:
         with pytest.raises(plugins.PluginError, match="not a zip file"):
             sources._extract(b"<html>captive portal</html>", "x", tmp_path / "out")  # noqa: SLF001
+
+
+class TestFaultStreams:
+    """A fault's episodes belong to the run's seed, like every other stream."""
+
+    @staticmethod
+    def _dropouts(seed: int) -> list[tuple[datetime, datetime]]:
+        showcase = history.generate(
+            get_profile("showcase"),
+            days=10,
+            time_zone="UTC",
+            seed=seed,
+            end=FIXED_END,
+        )
+        (sensor,) = [
+            s for s in showcase["kitchen"].sensors if s.entity_id.endswith("motion_2")
+        ]
+        return sensor.offline
+
+    def test_the_same_seed_gives_the_same_dropouts(self) -> None:
+        assert self._dropouts(5) == self._dropouts(5)
+        assert self._dropouts(5)
+
+    def test_another_seed_gives_other_dropouts(self) -> None:
+        assert self._dropouts(5) != self._dropouts(6)

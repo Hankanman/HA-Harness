@@ -445,3 +445,42 @@ def test_the_duplicate_id_reported_is_always_the_same_one() -> None:
             load_text(text, "mine.yaml")
         messages.add(str(stopped.value))
     assert messages == {"mine.yaml: the id 'a' is used more than once"}
+
+
+@pytest.mark.parametrize(
+    ("fault", "message"),
+    [
+        (
+            "{sensor: temperature, kind: stuck}",
+            "a temperature sensor reads numbers, so only dropouts, offline, silent",
+        ),
+        ("{sensor: temperature, kind: timer}", "so only dropouts, offline, silent"),
+        ("{sensor: motion, index: 9, kind: stuck}", "the room has 1 motion sensor"),
+        ("{sensor: motion, index: 0, kind: stuck}", "a whole number from 1"),
+        ("{sensor: motion, index: 1.5, kind: stuck}", "a whole number from 1"),
+    ],
+)
+def test_a_fault_that_would_do_nothing_is_refused(fault: str, message: str) -> None:
+    text = _small(
+        **{
+            "sensors: {motion: 1}": "sensors: {motion: 1, temperature: 1}\n"
+            f"    faults: [{fault}]"
+        }
+    )
+    with pytest.raises(ProfileError, match=message):
+        load_text(text, "mine.yaml")
+
+
+def test_faults_that_work_load() -> None:
+    text = _small(
+        **{
+            "sensors: {motion: 1}": "sensors: {motion: 1, temperature: 1}\n"
+            "    faults: [{sensor: motion, kind: stuck}, "
+            "{sensor: temperature, kind: dropouts}]"
+        }
+    )
+    (area,) = load_text(text, "mine.yaml").areas
+    assert [(f.channel, f.kind) for f in area.faults] == [
+        ("motion", "stuck"),
+        ("temperature", "dropouts"),
+    ]

@@ -275,8 +275,9 @@ def _generate_sensor(
     sensor = SensorHistory(entity_id=entity_id, channel=channel, fault=fault)
     head_count = _presence_at(history.presence)
     # A fault draws from its own stream, so faulting one sensor leaves every
-    # other sensor's history as it was.
-    fault_rng = random.Random(f"fault:{entity_id}:{history.start.isoformat()}")
+    # other sensor's history as it was. The run's seed is in it, as in the
+    # other private streams, so each seed has its own dropouts and sticks.
+    fault_rng = random.Random(f"fault:{seed}:{entity_id}:{history.start.isoformat()}")
     if fault == FAULT_DROPOUTS:
         sensor.offline = _episodes(history, fault_rng, per_day=2.0, minutes=(0.5, 10.0))
 

@@ -182,15 +182,16 @@ kitchen:
 
 `family` ships with three: the kitchen's second motion sensor drops out, the
 dishwasher (appliance 3) sticks on, and the living room's media is on a timer.
-A fault draws from its own random stream, so faulting a sensor leaves every
-other sensor's history as it was.
+A fault draws from its own random stream, which has the run's `--seed` in it:
+faulting a sensor leaves every other sensor's history as it was, and each
+seed has its own dropouts, sticks and flaps.
 
 Faults work on the on/off kinds of sensor (motion, presence, doors,
-appliances, media and so on). On a numeric sensor (temperature, CO2, power...)
-only `silent`, `offline` and `dropouts` do anything, and in 2026.12.0 a fault
-whose `index` is past the room's count of that sensor is ignored without an
-error. The live simulation doesn't drive `silent` or `offline` sensors at all;
-it drives the others with their faults.
+appliances, media and so on). A numeric sensor (temperature, CO2, power...)
+only takes `silent`, `offline` and `dropouts`; the loader refuses the other
+kinds for it, and an `index` past the room's count of that sensor, rather than
+ignore them. The live simulation doesn't drive `silent` or `offline` sensors
+at all; it drives the others with their faults.
 
 ## The mock devices
 

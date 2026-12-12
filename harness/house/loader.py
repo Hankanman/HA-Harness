@@ -93,6 +93,9 @@ _FAULTS = frozenset(
         FAULT_TIMER,
     }
 )
+#: What can go wrong with a sensor that reads numbers: the other faults
+#: change when something switches on and off.
+_NUMERIC_FAULTS = frozenset({FAULT_DROPOUTS, FAULT_OFFLINE, FAULT_SILENT})
 #: Day plans the harness has built in, for the people who live there.
 _RESIDENT_ROLES = frozenset(
     {
@@ -300,6 +303,13 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
             raise ProfileError(
                 f"{here}: sensor is one of the room's, kind one of "
                 f"{', '.join(sorted(_FAULTS))}"
+            )
+        channel = CHANNELS[fault["sensor"]]
+        if channel.is_numeric and fault["kind"] not in _NUMERIC_FAULTS:
+            raise ProfileError(
+                f"{here}.kind: a {fault['sensor']} sensor reads numbers, so only "
+                f"{', '.join(sorted(_NUMERIC_FAULTS))} apply to it (got "
+                f"{fault['kind']!r})"
             )
         index = _whole(fault.get("index", 1), f"{here}.index", minimum=1)
         if index > sensors[fault["sensor"]]:
