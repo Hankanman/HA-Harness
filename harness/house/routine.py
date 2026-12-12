@@ -230,6 +230,15 @@ class WeekDraw:
         return frozenset(rng.sample(self.days, count))
 
 
+def _count(count: Any, weight: Any, where: str) -> tuple[int, float]:
+    """One ``{how many: weight}`` entry of a week draw."""
+    if isinstance(count, bool) or not isinstance(count, int):
+        raise ProfileError(f"{where}: how many is a whole number (got {count!r})")
+    if isinstance(weight, bool) or not isinstance(weight, (int, float)) or weight < 0:
+        raise ProfileError(f"{where}.{count}: a weight of 0 or more (got {weight!r})")
+    return count, float(weight)
+
+
 def parse_week(spec: Any, where: str) -> dict[str, WeekDraw]:
     """Read a profile's ``week`` section.
 
@@ -267,10 +276,13 @@ def parse_week(spec: Any, where: str) -> dict[str, WeekDraw]:
                     f"{here}.count: only pick takes {{how many: weight}}"
                 )
             counts = tuple(
-                (int(c), float(w)) for c, w in dict[Any, Any](raw_counts).items()
+                _count(c, w, f"{here}.count")
+                for c, w in dict[Any, Any](raw_counts).items()
             )
             if not counts or any(c < 1 or c > len(days) for c, _ in counts):
                 raise ProfileError(f"{here}.count: each count is from 1 to {len(days)}")
+            if sum(w for _, w in counts) <= 0:
+                raise ProfileError(f"{here}.count: the weights can't all be zero")
         draws[name] = WeekDraw(kind, days=days, counts=counts)
     return draws
 
@@ -321,7 +333,12 @@ def _parse_when(raw: Any, where: str, weeks: Mapping[str, WeekDraw]) -> When:
         if key in spec and not isinstance(spec[key], bool):
             raise ProfileError(f"{where}.{key}: true or false")
     names = spec.get("week", ())
-    names = (names,) if isinstance(names, str) else tuple(names)
+    if isinstance(names, str):
+        names = (names,)
+    elif isinstance(names, (list, tuple)):
+        names = tuple(names)
+    else:
+        raise ProfileError(f"{where}.week: the name of a week draw, or a list of them")
     for name in names:
         if name not in weeks:
             known = ", ".join(sorted(weeks)) or "none: add a week section"
@@ -411,6 +428,13 @@ class _Day:
         return self._drawn[name]
 
 
+def _flag(value: Any, where: str) -> bool:
+    """A true or false that really is one (``'false'`` is text, and truthy)."""
+    if not isinstance(value, bool):
+        raise ProfileError(f"{where}: true or false (got {value!r})")
+    return value
+
+
 def _chance(value: Any, where: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ProfileError(f"{where}: a probability from 0 to 1")
@@ -444,7 +468,7 @@ def _parse_out(spec: Mapping[str, Any], where: str) -> OutSpec:
         label=spec["label"],
         start=parse_time(spec["from"], f"{where}.from"),
         end=parse_time(spec["until"], f"{where}.until"),
-        with_pets=bool(spec.get("with_pets", False)),
+        with_pets=_flag(spec.get("with_pets", False), f"{where}.with_pets"),
         chance=_chance(spec["chance"], f"{where}.chance") if "chance" in spec else None,
     )
 
@@ -456,7 +480,7 @@ def _parse_stay(spec: Mapping[str, Any], where: str, rooms: frozenset[str]) -> S
             raise ProfileError(f"{where}: needs {key}")
     if ("until" in spec) == ("for" in spec):
         raise ProfileError(f"{where}: give either until or for (how long)")
-    if spec["room"] not in rooms:
+    if not isinstance(spec["room"], str) or spec["room"] not in rooms:
         known = ", ".join(sorted(rooms))
         raise ProfileError(f"{where}.room: no room {spec['room']!r} ({known})")
     return StaySpec(
@@ -492,6 +516,11 @@ def _parse_block(
             for name, text in value.items():
                 if not re.fullmatch(r"[a-z_][a-z0-9_]*", str(name)):
                     raise ProfileError(f"{here}.{name}: use lower-case letters and _")
+                if name in ("wake", "bed"):
+                    raise ProfileError(
+                        f"{here}.{name}: wake and bed are set by their own keys, "
+                        "not by let"
+                    )
                 steps.append(("let", (str(name), parse_time(text, f"{here}.{name}"))))
         elif key in ("wake", "bed"):
             steps.append((key, parse_time(value, here)))

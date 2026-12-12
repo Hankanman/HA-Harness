@@ -154,7 +154,7 @@ def resolve_profile(reference: str) -> Profile:
         ProfileError: If the file can't be used.
         SystemExit: If it is a name no profile has.
     """
-    if reference.endswith((".yaml", ".yml")):
+    if reference.lower().endswith((".yaml", ".yml")):
         return load_profile(Path(reference))
     return get_profile(reference)
 

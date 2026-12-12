@@ -119,6 +119,27 @@ class _Loader(yaml.SafeLoader):
     """YAML where ``7:30`` is text, not the number 450 (YAML 1.1's base 60)."""
 
 
+def _construct_unique(
+    loader: yaml.SafeLoader, node: yaml.MappingNode
+) -> dict[Any, Any]:
+    """A mapping that refuses a key given twice, which YAML would let win."""
+    seen: dict[Any, Any] = {}
+    for key_node, _value in node.value:
+        key = loader.construct_object(key_node, deep=True)
+        if key in seen:
+            raise yaml.constructor.ConstructorError(
+                None,
+                None,
+                f"{key!r} is given twice (line {key_node.start_mark.line + 1}); "
+                "the second would silently replace the first",
+                key_node.start_mark,
+            )
+        seen[key] = None
+    return loader.construct_mapping(node, deep=True)
+
+
+_Loader.add_constructor("tag:yaml.org,2002:map", _construct_unique)
+
 _INT = "tag:yaml.org,2002:int"
 _Loader.yaml_implicit_resolvers = {
     first: [(tag, regexp) for tag, regexp in resolvers if tag != _INT]
@@ -165,6 +186,18 @@ def _number(value: Any, where: str, *, minimum: float = 0.0) -> float:
             f"{where}: expected a number above {minimum:g} (got {value!r})"
         )
     return float(value)
+
+
+def _bool(value: Any, where: str) -> bool:
+    if not isinstance(value, bool):
+        raise ProfileError(f"{where}: true or false (got {value!r})")
+    return value
+
+
+def _whole(value: Any, where: str, *, minimum: int = 0) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+        raise ProfileError(f"{where}: a whole number from {minimum} (got {value!r})")
+    return value
 
 
 def _damp(value: Any, where: str) -> float:
@@ -238,13 +271,18 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
         a not in _APPLIANCES for a in appliances
     ):
         raise ProfileError(f"{where}.appliances: from {', '.join(sorted(_APPLIANCES))}")
-    devices = tuple(
-        tuple(str(member) for member in group) for group in spec.get("devices", ())
-    )
+    raw_devices = spec.get("devices", [])
+    if not isinstance(raw_devices, list) or not all(
+        isinstance(group, list) for group in raw_devices
+    ):
+        raise ProfileError(
+            f"{where}.devices: a list of groups, each a list like [motion:1, door:1]"
+        )
+    devices = tuple(tuple(str(member) for member in group) for group in raw_devices)
     for group in devices:
         for member in group:
             channel, _, index = member.partition(":")
-            if int(index or 0) < 1 or int(index) > sensors.get(channel, 0):
+            if not index.isdigit() or not 1 <= int(index) <= sensors.get(channel, 0):
                 raise ProfileError(
                     f"{where}.devices: {member!r} is not one of the room's sensors "
                     "(write channel:number, like motion:1)"
@@ -254,12 +292,22 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
         here = f"{where}.faults[{n}]"
         fault = _mapping(fault, here)
         _keys(fault, here, {"sensor", "index", "kind"}, {"sensor", "kind"})
-        if fault["sensor"] not in sensors or fault["kind"] not in _FAULTS:
+        if (
+            not isinstance(fault["sensor"], str)
+            or fault["sensor"] not in sensors
+            or fault["kind"] not in _FAULTS
+        ):
             raise ProfileError(
                 f"{here}: sensor is one of the room's, kind one of "
                 f"{', '.join(sorted(_FAULTS))}"
             )
-        faults.append(Fault(fault["sensor"], int(fault.get("index", 1)), fault["kind"]))
+        index = _whole(fault.get("index", 1), f"{here}.index", minimum=1)
+        if index > sensors[fault["sensor"]]:
+            raise ProfileError(
+                f"{here}.index: the room has {sensors[fault['sensor']]} "
+                f"{fault['sensor']} sensor(s), so the index is from 1 to that"
+            )
+        faults.append(Fault(fault["sensor"], index, fault["kind"]))
     occupancy = None
     if "occupancy" in spec:
         busy = _mapping(spec["occupancy"], f"{where}.occupancy")
@@ -271,30 +319,40 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
         )
         occupancy = OccupancySpec(
             hourly=day_routine(
-                night=float(busy["night"]),
-                morning=float(busy["morning"]),
-                day=float(busy["day"]),
-                evening=float(busy["evening"]),
+                night=_weight(busy["night"], f"{where}.occupancy.night"),
+                morning=_weight(busy["morning"], f"{where}.occupancy.morning"),
+                day=_weight(busy["day"], f"{where}.occupancy.day"),
+                evening=_weight(busy["evening"], f"{where}.occupancy.evening"),
             ),
-            mean_visit_minutes=float(busy.get("visit", 35.0)),
-            weekend_scale=float(busy.get("weekend", 1.0)),
+            mean_visit_minutes=_number(
+                busy.get("visit", 35.0), f"{where}.occupancy.visit"
+            ),
+            weekend_scale=_weight(
+                busy.get("weekend", 1.0), f"{where}.occupancy.weekend"
+            ),
         )
     return AreaSpec(
         slug=slug,
         name=str(spec.get("name", slug.replace("_", " ").title())),
         purpose=str(spec["purpose"]),
         channels={str(k): int(v) for k, v in sensors.items()},
-        adjacent=tuple(spec.get("adjacent", ())),
-        entrance=bool(spec.get("entrance", False)),
+        adjacent=_names(spec.get("adjacent", []), f"{where}.adjacent"),
+        entrance=_bool(spec.get("entrance", False), f"{where}.entrance"),
         floor=floor,
         volume_m3=_number(spec.get("volume", 40.0), f"{where}.volume"),
         appliances=tuple(appliances),
         damp=_damp(spec.get("damp", 0.0), f"{where}.damp"),
         devices=devices,
         faults=tuple(faults),
-        wifi_covers=tuple(str(c) for c in spec.get("wifi_covers", ())),
+        wifi_covers=_names(spec.get("wifi_covers", []), f"{where}.wifi_covers"),
         occupancy=occupancy,
     )
+
+
+def _names(value: Any, where: str) -> tuple[str, ...]:
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise ProfileError(f"{where}: a list of room names")
+    return tuple(value)
 
 
 def _weights(
@@ -316,6 +374,10 @@ def _weights(
             _place(room, f"{here}.{room}", rooms): _weight(w, f"{here}.{room}")
             for room, w in weights.items()
         }
+        if not any(result[when].values()):
+            raise ProfileError(
+                f"{here}: the weights can't all be zero, or there is nowhere to be"
+            )
     return result if set(spec) & set(_TIMES_OF_DAY) else all_day(result["morning"])
 
 
@@ -351,7 +413,7 @@ def _person(
         if "weights" in spec
         else None
     )
-    age = int(spec.get("age", 5 if kind == "pet" else 40))
+    age = _whole(spec.get("age", 5 if kind == "pet" else 40), f"{where}.age")
     if kind == "pet":
         pet_kind = spec.get("kind", "dog")
         if pet_kind not in ("dog", "cat"):
@@ -364,7 +426,7 @@ def _person(
             DOG if pet_kind == "dog" else PET,
             bedroom,
             phone=False,
-            follows=tuple(str(f) for f in spec.get("follows", ())),
+            follows=_names(spec.get("follows", []), f"{where}.follows"),
             weights=weights,
         )
     routine = None
@@ -395,9 +457,9 @@ def _person(
         age,
         role,
         bedroom,
-        phone=bool(spec.get("phone", kind == "resident")),
+        phone=_bool(spec.get("phone", kind == "resident"), f"{where}.phone"),
         sleep_sensor=_SLEEP[sleep],
-        does_laundry=bool(spec.get("does_laundry", False)),
+        does_laundry=_bool(spec.get("does_laundry", False), f"{where}.does_laundry"),
         plan=routine,
         weights=weights,
     )
@@ -425,6 +487,62 @@ def load_text(text: str, source: str = "profile") -> Profile:
         return _profile(_mapping(data, "the file"))
     except ProfileError as err:
         raise ProfileError(f"{source}: {err}") from None
+    except (ValueError, TypeError, KeyError, AttributeError) as err:
+        # A shape of input the checks above didn't expect: still the file's
+        # fault, so say which file rather than leave a traceback.
+        raise ProfileError(
+            f"{source}: can't be used ({type(err).__name__}: {err}); check the "
+            "values are the kind the guide describes"
+        ) from None
+
+
+def _check_neighbours(areas: Mapping[str, AreaSpec]) -> None:
+    """Rooms named as adjacent or covered by wifi are other rooms of the house."""
+    for area in areas.values():
+        for other in area.adjacent:
+            if other not in areas:
+                raise ProfileError(
+                    f"rooms.{area.slug}.adjacent: no room {other!r} ({', '.join(areas)})"
+                )
+            if other == area.slug:
+                raise ProfileError(
+                    f"rooms.{area.slug}.adjacent: a room isn't next to itself"
+                )
+        for covered in area.wifi_covers:
+            if covered not in areas:
+                raise ProfileError(
+                    f"rooms.{area.slug}.wifi_covers: no room {covered!r} "
+                    f"({', '.join(areas)})"
+                )
+
+
+def _check_follows(
+    residents: tuple[Person, ...],
+    visitors: tuple[Person, ...],
+    pets: tuple[Person, ...],
+    ids: list[str],
+) -> None:
+    """A pet goes where the people it follows go.
+
+    That is worked out in the order the pets are listed, so a pet may follow
+    people, or a pet listed before it, and never itself or round in a circle.
+    """
+    allowed = {p.slug for p in (*residents, *visitors)}
+    for n, pet in enumerate(pets):
+        for followed in pet.follows:
+            if followed == pet.slug:
+                raise ProfileError(f"pets[{n}].follows: {pet.slug} can't follow itself")
+            if followed not in ids:
+                raise ProfileError(
+                    f"pets[{n}].follows: {pet.slug} follows {followed!r}, who "
+                    "isn't anyone's id"
+                )
+            if followed not in allowed:
+                raise ProfileError(
+                    f"pets[{n}].follows: {pet.slug} follows {followed!r}, a pet "
+                    "listed after it; list the followed pet first"
+                )
+        allowed.add(pet.slug)
 
 
 def _profile(data: Mapping[str, Any]) -> Profile:
@@ -450,16 +568,17 @@ def _profile(data: Mapping[str, Any]) -> Profile:
     raw_rooms = _mapping(data["rooms"], "rooms")
     if not raw_rooms:
         raise ProfileError("rooms: a house needs rooms")
+    for slug in raw_rooms:
+        if type(slug) is not str or not _SLUG.fullmatch(slug):
+            raise ProfileError(
+                f"rooms.{slug}: a room's key becomes part of entity ids, so it is "
+                f"lower-case letters, digits and _ (got {slug!r})"
+            )
     areas = {
         str(slug): _room(str(slug), spec, f"rooms.{slug}")
         for slug, spec in raw_rooms.items()
     }
-    for area in areas.values():
-        for other in area.adjacent:
-            if other not in areas:
-                raise ProfileError(
-                    f"rooms.{area.slug}.adjacent: no room {other!r} ({', '.join(areas)})"
-                )
+    _check_neighbours(areas)
     entrances = [a.slug for a in areas.values() if a.entrance]
     if len(entrances) > 1:
         raise ProfileError(f"rooms: only one entrance (got {', '.join(entrances)})")
@@ -520,14 +639,9 @@ def _profile(data: Mapping[str, Any]) -> Profile:
     visitors = people("visitors", "visitor")
     pets = people("pets", "pet")
     ids = [p.slug for p in (*residents, *visitors, *pets)]
-    for slug in {i for i in ids if ids.count(i) > 1}:
+    for slug in sorted({i for i in ids if ids.count(i) > 1}):
         raise ProfileError(f"the id {slug!r} is used more than once")
-    for pet in pets:
-        for followed in pet.follows:
-            if followed not in ids:
-                raise ProfileError(
-                    f"pets: {pet.slug} follows {followed!r}, who isn't anyone's id"
-                )
+    _check_follows(residents, visitors, pets, ids)
     description = str(data["description"])
     return Profile(
         name=name,
@@ -575,7 +689,9 @@ def load_directory(
     found: dict[str, Profile] = {}
     if not directory.is_dir():
         return found
-    for path in sorted([*directory.glob("*.yaml"), *directory.glob("*.yml")]):
+    for path in sorted(
+        p for p in directory.iterdir() if p.suffix.lower() in (".yaml", ".yml")
+    ):
         try:
             profile = load_profile(path)
         except ProfileError as err:
