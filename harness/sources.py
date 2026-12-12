@@ -22,13 +22,15 @@ reinstalled from there whenever the instance's code links are rebuilt
 from __future__ import annotations
 
 from dataclasses import dataclass
+from http.client import HTTPMessage
 import io
 import json
 import os
 from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
-from typing import Any
+from typing import IO, Any, override
+from urllib.parse import urlsplit
 import urllib.request
 import zipfile
 
@@ -85,11 +87,60 @@ def cache_dir() -> Path:
     return Path(base) / "harness"
 
 
+_GITHUB = ("github.com", "githubusercontent.com")
+"""The hosts a token may follow a redirect to: GitHub's own, and no one else's.
+
+A private repository's archive redirect carries no credentials of its own, so
+codeload and the release storage still need the header. A redirect anywhere
+else -- or down to plain HTTP -- does not.
+"""
+
+
+class _TokenStaysHome(urllib.request.HTTPRedirectHandler):
+    """Follow redirects, but keep ``$GITHUB_TOKEN`` on GitHub's own hosts.
+
+    urllib's default handler copies every header, ``Authorization`` included,
+    to wherever the redirect points. Release downloads are redirected to
+    GitHub's storage, which is why the token is there at all; a redirect that
+    leaves GitHub is not one we asked for.
+    """
+
+    @override
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: HTTPMessage,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        """The redirected request, without the token once it leaves GitHub."""
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is None:
+            return None
+        new = urlsplit(newurl)
+        host = new.hostname or ""
+        if new.scheme != "https" or not any(
+            host == name or host.endswith(f".{name}") for name in _GITHUB
+        ):
+            redirected.headers = {
+                key: value
+                for key, value in redirected.headers.items()
+                if key.lower() != "authorization"
+            }
+        return redirected
+
+
+_OPENER = urllib.request.build_opener(_TokenStaysHome())
+
+
 def _request(url: str, *, accept: str = "application/vnd.github+json") -> bytes:
     """Fetch a URL, authenticated with ``$GITHUB_TOKEN`` when set.
 
     A token lifts GitHub's limit of 60 unauthenticated API calls an hour;
-    nothing else needs one, for a public repository.
+    nothing else needs one, for a public repository. It goes only to GitHub:
+    a redirect off ``github.com``, or off HTTPS, drops it.
 
     Raises:
         PluginError: If the request fails.
@@ -99,7 +150,7 @@ def _request(url: str, *, accept: str = "application/vnd.github+json") -> bytes:
         headers["Authorization"] = f"Bearer {token}"
     request = urllib.request.Request(url, headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=_TIMEOUT) as response:
+        with _OPENER.open(request, timeout=_TIMEOUT) as response:
             return bytes(response.read())
     except OSError as err:
         raise PluginError(f"can't fetch {url}: {err}") from err

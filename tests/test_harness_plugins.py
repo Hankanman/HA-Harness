@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import ast
+from collections.abc import Iterator
+from http.client import HTTPMessage
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 from pathlib import Path
+import threading
+import urllib.request
 import zipfile
 
 import pytest
@@ -204,3 +209,130 @@ class TestSources:
         with pytest.raises(plugins.PluginError, match="unsafe"):
             sources._extract(bundle.getvalue(), DOMAIN, tmp_path / "code")  # noqa: SLF001
         assert not (tmp_path / "evil.py").exists()
+
+
+@pytest.mark.enable_socket
+class TestFetching:
+    """``GITHUB_TOKEN`` goes to the host asked for, and no further (#21)."""
+
+    @pytest.fixture
+    def servers(self) -> Iterator[tuple[str, str, dict[str, str | None]]]:
+        """Two local servers: the first redirects, the second receives.
+
+        Yields:
+            Their base URLs and the ``Authorization`` each path received.
+        """
+        seen: dict[str, str | None] = {}
+        other: list[str] = []
+
+        class Origin(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                seen[f"origin{self.path}"] = self.headers.get("Authorization")
+                if self.path == "/elsewhere":
+                    self.send_response(302)
+                    self.send_header("Location", f"{other[0]}/asset")
+                    self.end_headers()
+                else:
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"origin")
+
+            def log_message(self, *_args) -> None:
+                pass
+
+        class Elsewhere(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                seen[f"elsewhere{self.path}"] = self.headers.get("Authorization")
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"asset")
+
+            def log_message(self, *_args) -> None:
+                pass
+
+        origin = ThreadingHTTPServer(("127.0.0.1", 0), Origin)
+        elsewhere = ThreadingHTTPServer(("127.0.0.1", 0), Elsewhere)
+        other.append(f"http://127.0.0.1:{elsewhere.server_port}")
+        threads = [
+            threading.Thread(target=server.serve_forever, daemon=True)
+            for server in (origin, elsewhere)
+        ]
+        for thread in threads:
+            thread.start()
+        try:
+            yield f"http://127.0.0.1:{origin.server_port}", other[0], seen
+        finally:
+            for server in (origin, elsewhere):
+                server.shutdown()
+                server.server_close()
+            for thread in threads:
+                thread.join()
+
+    def test_a_redirect_to_another_host_drops_the_token(
+        self, servers, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        origin, _elsewhere, seen = servers
+        monkeypatch.setenv("GITHUB_TOKEN", "secret-token")
+        body = sources._request(f"{origin}/elsewhere")  # noqa: SLF001
+        assert body == b"asset"
+        assert seen["origin/elsewhere"] == "Bearer secret-token"
+        assert seen["elsewhere/asset"] is None
+
+    @pytest.mark.parametrize(
+        ("location", "keeps"),
+        [
+            ("https://api.github.com/repos/o/r/releases/1", True),
+            ("https://codeload.github.com/o/r/legacy.zip/refs/tags/1", True),
+            ("https://release-assets.githubusercontent.com/a/r/1", True),
+            ("http://codeload.github.com/o/r/legacy.zip/refs/tags/1", False),
+            ("https://github.com.evil.example/r/1", False),
+            ("https://evilgithub.com/r/1", False),
+            ("https://githubusercontent.com.evil.example/r/1", False),
+            ("http://127.0.0.1:8000/r/1", False),
+        ],
+    )
+    def test_where_the_token_goes_after_a_redirect(
+        self, location: str, keeps: bool
+    ) -> None:
+        """GitHub's own hosts over HTTPS keep it; anything else loses it."""
+        request = urllib.request.Request(
+            "https://api.github.com/repos/o/r/releases/latest",
+            headers={"Authorization": "Bearer secret-token"},
+        )
+        redirected = sources._TokenStaysHome().redirect_request(  # noqa: SLF001
+            request,
+            io.BytesIO(),
+            302,
+            "Found",
+            HTTPMessage(),
+            location,
+        )
+        assert redirected is not None
+        assert redirected.full_url == location
+        assert redirected.has_header("Authorization") is keeps
+
+    def test_without_a_token_nothing_is_sent(
+        self, servers, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        origin, _elsewhere, seen = servers
+        monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+        assert sources._request(f"{origin}/elsewhere") == b"asset"  # noqa: SLF001
+        assert seen["origin/elsewhere"] is None
+        assert seen["elsewhere/asset"] is None
+
+    def test_a_redirect_off_https_drops_the_token(self) -> None:
+        """A redirect to plain HTTP would send the token in clear."""
+        request = urllib.request.Request(
+            "https://api.github.com/repos/o/r/releases/latest",
+            headers={"Authorization": "Bearer secret-token"},
+        )
+        redirected = sources._TokenStaysHome().redirect_request(  # noqa: SLF001
+            request,
+            io.BytesIO(),
+            302,
+            "Found",
+            HTTPMessage(),
+            "http://api.github.com/repos/o/r/releases/latest",
+        )
+        assert redirected is not None
+        assert not redirected.has_header("Authorization")
