@@ -484,3 +484,45 @@ def test_faults_that_work_load() -> None:
         ("motion", "stuck"),
         ("temperature", "dropouts"),
     ]
+
+
+def _rare_branch(name: str) -> str:
+    """A routine that fails only in the odd week a rare draw comes up."""
+    return (
+        _small(
+            **{
+                'bed: "23:00"': 'bed: "23:00"\n'
+                f'      - when: {{week: {name}}}\n        wake: "soon + 1h"'
+            }
+        )
+        + f"week:\n  {name}: {{chance: 0.01}}\n"
+    )
+
+
+def test_a_rare_branch_that_passes_one_seed_is_caught_under_more() -> None:
+    # Under seed 0 the draw never comes up in 400 days; under another it does.
+    text = _rare_branch("odd")
+    load_text(text, "mine.yaml", thorough=False)
+    with pytest.raises(ProfileError, match="'soon' is not set"):
+        load_text(text, "mine.yaml")
+
+
+def test_the_bundled_houses_are_only_tried_under_one_seed() -> None:
+    from harness.house.bundled import BUNDLED  # noqa: PLC0415
+
+    # They load either way; what matters is that both are accepted.
+    assert load_directory(BUNDLED, thorough=False).keys() == (
+        load_directory(BUNDLED).keys()
+    )
+
+
+def test_a_name_used_before_it_is_set_says_where() -> None:
+    text = _small(
+        **{
+            'bed: "23:00"': 'bed: "23:00"\n        stays: [{room: den, label: x, from: "soon", for: 1h}]'
+        }
+    )
+    with pytest.raises(
+        ProfileError, match=r"routine\[0\]\.stays\[0\]\.from: 'soon' is not set"
+    ):
+        load_text(text, "mine.yaml")
