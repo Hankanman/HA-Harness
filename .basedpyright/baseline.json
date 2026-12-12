@@ -1958,22 +1958,6 @@
             {
                 "code": "reportPrivateUsage",
                 "range": {
-                    "startColumn": 22,
-                    "endColumn": 32,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportPrivateUsage",
-                "range": {
-                    "startColumn": 18,
-                    "endColumn": 21,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportPrivateUsage",
-                "range": {
                     "startColumn": 23,
                     "endColumn": 34,
                     "lineCount": 1
@@ -1984,14 +1968,6 @@
                 "range": {
                     "startColumn": 16,
                     "endColumn": 28,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportUnusedParameter",
-                "range": {
-                    "startColumn": 4,
-                    "endColumn": 13,
                     "lineCount": 1
                 }
             }

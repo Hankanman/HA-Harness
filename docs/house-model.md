@@ -226,9 +226,9 @@ A house with people gets the devices a real household has:
 | `sensor.<id>_area` | `input_select.mock_person_<id>_area` | Which area their phone is in, as BLE room trackers give it: 10-45 s late, blind to stays under half a minute, `Unknown` somewhere with no area, `Away` out, and now and then the room next door for a minute. |
 
 These are template entities over helpers, because they describe people, not
-devices in rooms. In 2026.12.0 the vacation switch follows the family's
-weekend-away draw in every house, so in a house of your own it can come on
-while people are at home; don't rely on it outside `family`.
+devices in rooms. The vacation switch is on while nobody who lives in the
+house is home, once that has lasted a day, so it follows the people of any
+house, bundled or your own; visitors and the pet don't count.
 
 ## What else is in an instance
 
