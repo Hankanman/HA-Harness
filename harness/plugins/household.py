@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable, Mapping
+import signal
 import sys
 from typing import Any
 
@@ -123,12 +124,21 @@ def cmd_simulate(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 1
-    simulate.run(
-        instance,
-        hours=None if args.endless else args.hours,
-        speed=args.speed,
-        seed=args.seed,
-    )
+    # A background launcher can pass an ignored SIGINT through exec.
+    # The companion needs Ctrl-C handling to close its truth window on stop.
+    ignored = args.endless and signal.getsignal(signal.SIGINT) == signal.SIG_IGN
+    if ignored:
+        _ = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        _ = simulate.run(
+            instance,
+            hours=None if args.endless else args.hours,
+            speed=args.speed,
+            seed=args.seed,
+        )
+    finally:
+        if ignored:
+            _ = signal.signal(signal.SIGINT, signal.SIG_IGN)
     return 0
 
 

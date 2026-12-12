@@ -1014,6 +1014,24 @@ class TestSimulate:
         assert gap[0] == window[0]
         assert gap[1] >= window[1]
 
+    def test_companion_accepts_interrupt_even_if_parent_ignored_it(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        made = bare(tmp_path / "inst", port=8125)
+        monkeypatch.setattr(instance_module.Instance, "is_running", lambda _self: True)
+        args = parser().parse_args(["simulate", "--dir", str(made.path), "--endless"])
+
+        def check_handler(*args, **kwargs):
+            assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+
+        monkeypatch.setattr(simulate, "run", check_handler)
+        previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+        try:
+            assert household_plugin.cmd_simulate(args) == 0
+            assert signal.getsignal(signal.SIGINT) == signal.SIG_IGN
+        finally:
+            signal.signal(signal.SIGINT, previous)
+
     def test_a_second_replay_beside_the_companion_is_refused(
         self, tmp_path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
