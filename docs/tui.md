@@ -76,13 +76,14 @@ either field, the button or `c` runs it.
 | `s` / `x` | Start / stop the highlighted instance. |
 | `R` | Restart it (stop, then start), keeping its live simulation if it had one. |
 | `p` | Turn its live simulation on or off. |
-| `t` | Snapshot it, asking for a label (the instance's name by default; an existing snapshot of that label is replaced). It is stopped for the copy, then started again. |
+| `t` | Snapshot it, asking for a label (the instance's name by default; letters, digits, `.`, `_` and `-`, and not one a snapshot already has). It is stopped for the copy, then started again. |
 | `u` | Restore the highlighted snapshot into a new instance, asking for its name. |
 | `c` | Score it, with what the Score tab's fields say. |
+| `X` | Cancel what is running on the highlighted instance (the command gets SIGTERM, which the harness turns into a clean stop). |
 | `d` | Destroy it, after confirming. |
 | `o` | Open it in the browser (login `dev` / `devpassword`). |
-| `:` | Run any harness command, such as one a plugin adds. |
-| `r` / `q` | Refresh / quit. Instances keep running when you quit. |
+| `:` | Run any harness command, such as one a plugin adds. Its output goes to the Activity tab, and a command with `--dir` or `--name` locks that instance like any action. `tui` is refused, and one that never ends by itself (`start`, `new` or `restore` without `--detach`, `simulate --endless`) is flagged; `X` cancels it. |
+| `r` / `q` | Refresh / quit. Instances keep running when you quit; an action still running is cancelled and waited for first. |
 | `1`-`7` | Switch tab. |
 
 Keys that move the keyboard: `i` (the instance list), `/` (the entity filter),
@@ -93,7 +94,9 @@ shows its key in its own label.
 
 Start, stop, restart, the simulation, snapshot, open and destroy are greyed out
 in the footer when they can't apply to the highlighted instance, and while an
-action is already running on it: one action per instance at a time.
+action is already running on it: one action per instance at a time (turning
+the simulation on or off counts). Score is greyed out without a readable
+instance, restore without a snapshot, and cancel without something to cancel.
 
 ## Building an instance
 
@@ -118,12 +121,16 @@ For anything the form doesn't offer (`--seed`, `--until`, `--port`,
 
 A failed action shows a red notice and its full output on the Activity tab.
 
-## Limits in 2026.12.0
+## The project directory
 
-- Give `--root` as an absolute path, or as `instances` itself. A relative path
-  with a directory in front (`--root proj/instances`) lists the instances but
-  every action on them fails.
-- An action can't be cancelled, so don't use `:` for a command that never
-  ends on its own (`tui`, `simulate --endless`, `start` without `--detach`).
-- Quitting while an action runs cuts it off at its next line of output, so a
-  build or a snapshot can be left part-way.
+The directory above the instances is the project: the UI changes into it, so
+its `pyproject.toml` plugins, its `profiles/` folder, its snapshots and every
+command it runs all look in the one place. `--root` may be relative
+(`--root proj/instances`); it is resolved first.
+
+## Quitting and cancelling
+
+Quitting while an action runs asks first, then cancels what is running and
+waits for it (up to twenty seconds, then kills it) instead of walking away: a
+command left with nobody reading its output would die on its next line, part-way
+through a build or between a snapshot's stop and its restart.

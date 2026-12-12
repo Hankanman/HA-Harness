@@ -73,7 +73,14 @@ def describe(path: Path) -> InstanceRow:
             url=instance.base_url if meta.get("port") else "",
             integrations=", ".join(instance.integrations) or "none",
         )
-    except (InstanceError, OSError, ValueError, KeyError, TypeError) as err:
+    except (
+        InstanceError,
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+    ) as err:
         return InstanceRow(name=path.name, path=path, state="broken", problem=str(err))
 
 

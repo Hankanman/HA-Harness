@@ -115,6 +115,16 @@ class Configured:
     config: dict[str, Any] = field(default_factory=dict)
 
 
+def plugin_label(plugin: Plugin) -> str:
+    """How to name a plugin in a list: its title, and its domain if it has one.
+
+    The harness's own parts have no domain, so they are not shown as
+    ``Backfill ()``.
+    """
+    title = plugin.title or plugin.name
+    return f"{title} ({plugin.domain})" if plugin.domain else title
+
+
 class Plugin:
     """An integration the harness can install and set up.
 

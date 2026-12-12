@@ -11,7 +11,7 @@ The functions here are blocking: the UI calls them from a thread.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
@@ -147,13 +147,52 @@ def score_argv(
     return argv
 
 
-def run_cli(argv: Sequence[str], log: Log, *, cwd: Path | None = None) -> int:
+def never_ends(argv: Sequence[str]) -> str | None:
+    """Why a command, typed into the UI, runs until something stops it.
+
+    Returns:
+        A short reason, or ``None`` if it finishes by itself.
+    """
+    command, flags = (argv[0] if argv else ""), set(argv[1:])
+    if command in {"start", "new", "restore"} and "--detach" not in flags:
+        return f"harness {command} without --detach stays in the foreground"
+    if command == "simulate" and "--endless" in flags:
+        return "harness simulate --endless runs until stopped"
+    return None
+
+
+def subject_of(argv: Sequence[str], rows: Mapping[str, object]) -> str:
+    """The instance a typed command is about, so it locks that instance.
+
+    Returns:
+        The instance's name when the command names one (``--dir`` or
+        ``--name``), else the command itself.
+    """
+    values = list(argv)
+    for flag in ("--dir", "--name"):
+        if flag in values and values.index(flag) + 1 < len(values):
+            given = values[values.index(flag) + 1]
+            name = Path(given).name if flag == "--dir" else given
+            if name in rows:
+                return name
+    return f"command:{argv[0]}"
+
+
+def run_cli(
+    argv: Sequence[str],
+    log: Log,
+    *,
+    cwd: Path | None = None,
+    started: Callable[[subprocess.Popen[str]], None] | None = None,
+) -> int:
     """Run a harness command, streaming what it prints.
 
     Args:
         argv: The arguments after ``harness``.
         log: Called with each line of output (standard error included).
         cwd: Where to run it; instances and snapshots are relative to this.
+        started: Called with the child as soon as it exists, so something
+            else can cancel it.
 
     Returns:
         The command's exit code.
@@ -169,6 +208,8 @@ def run_cli(argv: Sequence[str], log: Log, *, cwd: Path | None = None) -> int:
         cwd=cwd,
         env={**os.environ, "PYTHONUNBUFFERED": "1"},
     )
+    if started is not None:
+        started(process)
     assert process.stdout is not None
     with process.stdout:
         for line in process.stdout:
@@ -182,6 +223,7 @@ def run_steps(
     log: Log,
     *,
     cwd: Path | None = None,
+    started: Callable[[subprocess.Popen[str]], None] | None = None,
 ) -> bool:
     """Run commands one after another, stopping at the first that fails.
 
@@ -190,19 +232,31 @@ def run_steps(
         steps: Each command's arguments after ``harness``.
         log: Called with each line of output.
         cwd: Where to run them.
+        started: Called with each child as it starts.
 
     Returns:
         Whether every step succeeded.
     """
     many = len(steps) > 1
     return all(
-        run_operation(f"{label} ({argv[0]})" if many else label, argv, log, cwd=cwd)
+        run_operation(
+            f"{label} ({argv[0]})" if many else label,
+            argv,
+            log,
+            cwd=cwd,
+            started=started,
+        )
         for argv in steps
     )
 
 
 def run_operation(
-    label: str, argv: Sequence[str], log: Log, *, cwd: Path | None = None
+    label: str,
+    argv: Sequence[str],
+    log: Log,
+    *,
+    cwd: Path | None = None,
+    started: Callable[[subprocess.Popen[str]], None] | None = None,
 ) -> bool:
     """Run a command as a named operation, logging how it went.
 
@@ -211,13 +265,14 @@ def run_operation(
         argv: The arguments after ``harness``.
         log: Called with each line of output.
         cwd: Where to run it.
+        started: Called with the child as it starts.
 
     Returns:
         Whether it succeeded.
     """
     log(f"$ harness {' '.join(argv)}")
     try:
-        code = run_cli(argv, log, cwd=cwd)
+        code = run_cli(argv, log, cwd=cwd, started=started)
     except OSError as err:
         log(f"{label}: could not run the harness: {err}")
         return False

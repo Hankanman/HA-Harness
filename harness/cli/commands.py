@@ -11,6 +11,7 @@ import sys
 from .. import backfill, plugins, snapshots, sources, storage
 from ..instance import Instance, free_port
 from ..instance.base import safe_name
+from ..plugins import plugin_label
 from .arguments import instance_path, project
 from .output import BOLD, GREEN, PROG, RED, YELLOW, colour
 from .running import build, start
@@ -207,7 +208,7 @@ def cmd_plugins(args: argparse.Namespace) -> int:
             " (default)" if name in {plugins.split_spec(s)[0] for s in defaults} else ""
         )
         local = plugin.local_path(project())
-        print(f"{colour(name, BOLD)}{marker}  {plugin.title} ({plugin.domain})")
+        print(f"{colour(name, BOLD)}{marker}  {plugin_label(plugin)}")
         print(f"  local         {local or 'no checkout here'}")
         print(f"  releases      {plugin.github or 'none'}")
     return 0

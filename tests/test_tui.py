@@ -6,6 +6,8 @@ import dataclasses
 import json
 from pathlib import Path
 import re
+import subprocess
+import threading
 
 import pytest
 from textual.binding import Binding
@@ -654,3 +656,315 @@ class TestRestart:
             await pilot.press("R")
             await pilot.pause()
             assert "--no-simulate" in seen[1][1]
+
+
+class TestRoot:
+    def test_a_relative_root_is_made_absolute_with_one_project_directory(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        app = HarnessApp(Path("proj/instances"))
+        assert app.root == (tmp_path / "proj" / "instances").resolve()
+        assert app.cwd == (tmp_path / "proj").resolve()
+        # What the children are told, so it means the same from their cwd.
+        assert operations.stop_argv(app.root / "alpha")[2].startswith(str(tmp_path))
+
+    def test_running_in_another_projects_instances_works_from_that_project(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from harness import tui  # noqa: PLC0415
+        from harness.profiles import PROFILES  # noqa: PLC0415
+
+        project = tmp_path / "proj"
+        (project / "instances").mkdir(parents=True)
+        (project / "profiles").mkdir()
+        (project / "profiles" / "mine.yaml").write_text(
+            "name: tui-mine\ndescription: One room\nrooms:\n  den:\n"
+            "    purpose: sleeping\n    sensors: {motion: 1}\n"
+            "people:\n  - id: sam\n    name: Sam\n    bedroom: den\n"
+            "    routine:\n      - wake: '07:00'\n        bed: '23:00'\n",
+            encoding="utf-8",
+        )
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        monkeypatch.chdir(elsewhere)
+        PROFILES.pop("tui-mine", None)
+        ran: list[Path] = []
+        monkeypatch.setattr(
+            HarnessApp, "run", lambda self, *a, **k: ran.append(self.cwd)
+        )
+
+        assert tui.run(Path("../proj/instances")) == 0
+
+        assert ran == [project.resolve()]
+        assert Path.cwd() == project.resolve()
+        assert "tui-mine" in PROFILES, "the form offers the project's own houses"
+        PROFILES.pop("tui-mine", None)
+
+
+class TestTypedCommands:
+    def test_a_command_about_an_instance_locks_that_instance(self, root: Path) -> None:
+        rows = {row.name: row for row in model.discover(root)}
+        assert (
+            operations.subject_of(["stop", "--dir", str(root / "alpha")], rows)
+            == "alpha"
+        )
+        assert operations.subject_of(["score", "--name", "beta"], rows) == "beta"
+        assert operations.subject_of(["plugins"], rows) == "command:plugins"
+        assert (
+            operations.subject_of(["stop", "--name", "ghost"], rows) == "command:stop"
+        )
+
+    @pytest.mark.parametrize(
+        "argv",
+        [["start", "--dir", "x"], ["new", "--name", "x"], ["simulate", "--endless"]],
+    )
+    def test_what_never_ends_is_called_out(self, argv: list[str]) -> None:
+        assert operations.never_ends(argv)
+
+    @pytest.mark.parametrize(
+        "argv",
+        [["start", "--detach"], ["stop"], ["score", "--dir", "x"], ["plugins"], []],
+    )
+    def test_what_finishes_is_not(self, argv: list[str]) -> None:
+        assert operations.never_ends(argv) is None
+
+    async def _type_command(self, app, pilot, text: str) -> None:
+        await pilot.press("colon")
+        await pilot.pause()
+        for key in text:
+            await pilot.press("space" if key == " " else key)
+        await pilot.press("enter")
+        await pilot.pause()
+
+    async def test_the_tui_cannot_be_run_inside_itself(
+        self, root: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        app = HarnessApp(root)
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            told: list[str] = []
+            monkeypatch.setattr(
+                app, "notify", lambda message, **k: told.append(message)
+            )
+            ran: list[object] = []
+            monkeypatch.setattr(app, "operate", lambda *a, **k: ran.append(a))
+
+            await self._type_command(app, pilot, "tui")
+
+            assert ran == []
+            assert any("can't run inside itself" in message for message in told)
+
+    async def test_a_command_is_not_teed_into_the_activity_log_twice(
+        self, root: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        app = HarnessApp(root)
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            seen: list[dict] = []
+            monkeypatch.setattr(app, "operate", lambda *a, **k: seen.append(k))
+
+            await self._type_command(app, pilot, "plugins")
+
+            assert seen and "tee" not in seen[0]
+            assert seen[0]["subject"] == "command:plugins"
+
+
+class TestDamagedMarker:
+    @pytest.mark.parametrize(
+        "damage",
+        [{"integrations": {"x": 3}}, {"rows": [1]}, {"integrations": ["a"]}],
+    )
+    async def test_a_hand_damaged_marker_does_not_take_the_app_down(
+        self, tmp_path: Path, damage: dict
+    ) -> None:
+        root = tmp_path / "instances"
+        make_instance(root, "alpha", **damage)
+        app = HarnessApp(root)
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            app.show_overview()  # the 2-second refresh does this too
+            await pilot.pause()
+            assert app.is_running
+            assert "alpha" in app.rows
+
+
+class TestBusyLocks:
+    async def test_the_simulation_toggle_marks_the_instance_busy(
+        self, root: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from harness.instance import Instance  # noqa: PLC0415
+
+        app = HarnessApp(root)
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            app.rows["alpha"] = dataclasses.replace(app.rows["alpha"], state="running")
+            app.refresh_bindings()
+            release = threading.Event()
+
+            def slow(_self: Instance) -> int:
+                assert release.wait(10)
+                return 1
+
+            monkeypatch.setattr(Instance, "start_simulator", slow)
+
+            await pilot.press("p")
+            assert "alpha" in app.busy
+            assert not app.check_action("stop", ()), "nothing else runs meanwhile"
+            release.set()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert "alpha" not in app.busy
+
+
+class TestKeysThatCannotApply:
+    async def test_restore_is_greyed_out_without_snapshots(self, root: Path) -> None:
+        app = HarnessApp(root)
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            assert not app.check_action("restore", ())
+
+    async def test_score_is_greyed_out_for_a_broken_or_missing_instance(
+        self, tmp_path: Path
+    ) -> None:
+        root = tmp_path / "instances"
+        (root / "bad").mkdir(parents=True)
+        (root / "bad" / MARKER).write_text("{nope", encoding="utf-8")
+        app = HarnessApp(root)
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            assert not app.check_action("score", ())
+
+    async def test_score_is_offered_for_a_readable_instance(self, root: Path) -> None:
+        app = HarnessApp(root)
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            assert app.check_action("score", ())
+
+
+class TestPrompts:
+    async def test_a_snapshot_label_must_be_new_and_plain(self, root: Path) -> None:
+        from textual.widgets import Label  # noqa: PLC0415
+
+        from harness.tui.screens import PromptScreen  # noqa: PLC0415
+
+        app = HarnessApp(root)
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            app.push_screen(
+                PromptScreen(
+                    "Snapshot",
+                    taken={"old"},
+                    taken_message="exists",
+                    valid=operations.NAME,
+                    invalid_message="plain only",
+                )
+            )
+            await pilot.pause()
+            answer = app.screen.query_one("#answer", Input)
+            for text, message in (("old", "exists"), ("../x", "plain only")):
+                answer.value = text
+                await pilot.press("enter")
+                await pilot.pause()
+                assert message in str(app.screen.query_one("#error", Label).render())
+
+    async def test_an_empty_days_field_asks_for_a_number(self, root: Path) -> None:
+        from textual.widgets import Label  # noqa: PLC0415
+
+        app = HarnessApp(root)
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            await pilot.press("n")
+            await pilot.pause()
+            app.screen.query_one("#days", Input).value = ""
+            await pilot.press("enter")
+            await pilot.pause()
+            error = str(app.screen.query_one("#error", Label).render())
+            assert "enter a number" in error
+            assert "negative" not in error
+
+
+class TestPartsAreNotListedWithEmptyBrackets:
+    def test_a_part_has_no_empty_domain(self) -> None:
+        from harness import plugins  # noqa: PLC0415
+
+        found = plugins.available(Path("/nonexistent"))
+        labels = [plugins.plugin_label(p) for p in found.values()]
+        assert not any(label.endswith("()") for label in labels)
+        assert any("(" in label for label in labels), "integrations keep their domain"
+
+    def test_the_command_line_list_agrees(self, capsys) -> None:
+        assert cli.main(["plugins"]) == 0
+        assert "()" not in capsys.readouterr().out
+
+
+class _Sleeper:
+    """Stands in for ``run_cli``: a command that never ends by itself."""
+
+    def __init__(self) -> None:
+        self.process: subprocess.Popen[str] | None = None
+
+    def __call__(self, argv, log, *, cwd=None, started=None) -> int:
+        self.process = subprocess.Popen(["sleep", "300"], text=True)
+        if started is not None:
+            started(self.process)
+        return self.process.wait()
+
+
+class TestCancelAndQuit:
+    async def _wait_for_child(self, pilot, sleeper: _Sleeper) -> None:
+        for _ in range(100):
+            if sleeper.process is not None:
+                return
+            await pilot.pause(0.05)
+        raise AssertionError("the command never started")
+
+    async def test_a_running_operation_can_be_cancelled(
+        self, root: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sleeper = _Sleeper()
+        monkeypatch.setattr(operations, "run_cli", sleeper)
+        app = HarnessApp(root)
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            app.operate("sleeping", ["start"], subject="alpha")
+            await self._wait_for_child(pilot, sleeper)
+            assert app.check_action("cancel", ())
+
+            await pilot.press("X")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+
+            assert sleeper.process is not None
+            assert sleeper.process.poll() is not None, "the child was ended"
+            assert "alpha" not in app.busy
+            assert not app.cancelled
+
+    async def test_cancel_with_nothing_running_says_so(self, root: Path) -> None:
+        app = HarnessApp(root)
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            assert not app.check_action("cancel", ())
+            assert app.cancel("alpha") is False
+
+    async def test_quitting_ends_what_is_running_rather_than_abandoning_it(
+        self, root: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sleeper = _Sleeper()
+        monkeypatch.setattr(operations, "run_cli", sleeper)
+        app = HarnessApp(root)
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            app.operate("sleeping", ["start"], subject="alpha")
+            await self._wait_for_child(pilot, sleeper)
+
+            await pilot.press("q")
+            await pilot.pause()
+            assert isinstance(app.screen, ConfirmScreen)
+            question = str(app.screen.query_one(".title").render())
+            assert "cancels them first" in question
+            await pilot.press("y")
+            await pilot.pause()
+
+            assert sleeper.process is not None
+            assert sleeper.process.poll() is not None, "no child is left behind"
