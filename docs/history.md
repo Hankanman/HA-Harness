@@ -122,8 +122,12 @@ A snapshot moves between machines when its integrations came from a release
 restore in. One whose integration was a path (`--with path/to/...`) or a git
 ref (`@ref:`) points at a directory on the machine that made it.
 
-In 2026.12.0 restoring a snapshot of plain Home Assistant (no house) fails at
-the catch-up after unpacking it; use `--no-catch-up`.
+Restoring a snapshot of plain Home Assistant (no house) skips the catch-up,
+as there is nobody to live the gap with. If the catch-up of a house fails, the
+instance is left restored and `restore` reports it in one line; start it as it
+is, or restore again with `--force`. Reinstalling the code is part of the
+restore: if it fails (offline, a release not in the cache) an instance already
+at that directory is put back as it was, and a new one leaves nothing behind.
 
 ## Live simulation
 

@@ -234,9 +234,9 @@ def unpack(snapshot: Snapshot, path: Path, *, force: bool = False) -> Instance:
         SnapshotError: If the directory exists and ``force`` isn't set, it
             isn't a harness instance, or the archive doesn't hold one.
 
-    The replacement is unpacked and checked beside the target first; an
-    existing instance is only removed once it is ready, so a damaged
-    archive costs nothing.
+    The replacement is unpacked and checked beside the target first, and an
+    existing instance is only removed once the replacement is ready and has
+    its code back, so a damaged archive or a failed reinstall costs nothing.
     """
     if path.exists():
         if not force:
@@ -264,15 +264,29 @@ def unpack(snapshot: Snapshot, path: Path, *, force: bool = False) -> Instance:
         shutil.rmtree(staging, ignore_errors=True)
         raise SnapshotError(f"{snapshot.path} holds no harness instance")
 
+    # Whatever was there is set aside, not deleted, until the restored
+    # instance has its code back: a failed reinstall (offline, a release not
+    # cached) must not leave a code-less instance, or lose the old one.
+    replaced: Path | None = None
     if path.exists():
         Instance.load(path).stop()
-        Instance._remove_tree(path)  # noqa: SLF001
-    staging.rename(path)
-    instance = Instance.load(path)
-    instance.meta["pid"] = None
-    instance.meta["restored_from"] = snapshot.label
-    use_this_checkout(instance)
-    instance.install_code()
+        replaced = path.with_name(f".{path.name}.replaced")
+        shutil.rmtree(replaced, ignore_errors=True)
+        _ = path.rename(replaced)
+    _ = staging.rename(path)
+    try:
+        instance = Instance.load(path)
+        instance.meta["pid"] = None
+        instance.meta["restored_from"] = snapshot.label
+        use_this_checkout(instance)
+        instance.install_code()
+    except BaseException:
+        shutil.rmtree(path, ignore_errors=True)
+        if replaced is not None:
+            _ = replaced.rename(path)
+        raise
+    if replaced is not None:
+        shutil.rmtree(replaced, ignore_errors=True)
     return instance
 
 

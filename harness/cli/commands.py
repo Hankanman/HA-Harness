@@ -11,7 +11,7 @@ import sys
 from .. import backfill, plugins, snapshots, sources, storage
 from ..instance import Instance, free_port
 from .arguments import instance_path, project
-from .output import BOLD, GREEN, PROG, colour
+from .output import BOLD, GREEN, PROG, RED, colour
 from .running import build, start
 
 
@@ -126,18 +126,33 @@ def cmd_restore(args: argparse.Namespace) -> int:
         print(f"  port          {port} (the snapshot's was taken)")
 
     until = snapshot.lived_until
-    if until is not None and not args.no_catch_up:
+    # Plain Home Assistant has recorder history too, but no house to live the
+    # gap with.
+    if (
+        until is not None
+        and not args.no_catch_up
+        and instance.meta.get("profile") is not None
+    ):
         gap = datetime.now(UTC) - until
         if gap > timedelta(minutes=1):
             print(f"  catching up   {gap} since it last lived")
-            backfill.run(
-                path,
-                days=0,
-                seed=datetime.now(UTC).isoformat(),
-                # The people are the ones the build lived, not new ones.
-                household_seed=str(instance.meta.get("seed", "")) or None,
-                since=until,
-            )
+            try:
+                backfill.run(
+                    path,
+                    days=0,
+                    seed=datetime.now(UTC).isoformat(),
+                    # The people are the ones the build lived, not new ones.
+                    household_seed=str(instance.meta.get("seed", "")) or None,
+                    since=until,
+                )
+            except RuntimeError as err:
+                print(
+                    f"{colour('error', RED)}: catching up failed, so {path} is "
+                    f"restored but has not lived the gap: {err}\n"
+                    f"start it as it is with: {PROG} start --dir {path}",
+                    file=sys.stderr,
+                )
+                return 1
     if args.no_start:
         print(f"\nstart it with: {PROG} start --dir {path}")
         return 0
