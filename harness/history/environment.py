@@ -77,9 +77,12 @@ LIGHT_LUX = 300.0
 _OBSERVER = LocationInfo(latitude=LATITUDE, longitude=LONGITUDE).observer
 
 
-def outdoor_temperature(moment: datetime) -> float:
-    """Outdoor temperature: the month's mean and a daily swing (warmest at 3pm)."""
-    local = moment.astimezone(UTC)
+def outdoor_temperature(moment: datetime, tz: ZoneInfo | None = None) -> float:
+    """Outdoor temperature: the month's mean and a daily swing (warmest at 3pm).
+
+    The swing follows the local clock of ``tz`` (UTC by default).
+    """
+    local = moment.astimezone(tz or UTC)
     mean = _MONTHLY_MEAN[local.month - 1]
     hours = local.hour + local.minute / 60
     return mean + 3.0 * sin(radians((hours - 9.0) * 15.0))
@@ -90,12 +93,12 @@ def cloud(day: date) -> float:
     return random.Random(f"weather:{day.isoformat()}").uniform(0.15, 1.0)
 
 
-def outdoor_lux(moment: datetime) -> float:
-    """Outdoor light from the sun's height and the day's cloud."""
+def outdoor_lux(moment: datetime, tz: ZoneInfo | None = None) -> float:
+    """Outdoor light from the sun's height and the day's (local) cloud."""
     height = elevation(_OBSERVER, moment)
     if height <= 0:
         return 1.0  # street lights
-    return 100_000.0 * sin(radians(height)) * cloud(moment.date())
+    return 100_000.0 * sin(radians(height)) * cloud(moment.astimezone(tz or UTC).date())
 
 
 def heating_on(moment: datetime, tz: ZoneInfo) -> bool:
@@ -216,7 +219,7 @@ def temperature(
     value = setpoint - 1.0
     values = []
     for moment in _steps(history):
-        outside = outdoor_temperature(moment)
+        outside = outdoor_temperature(moment, tz)
         if window(moment):
             target, minutes = outside + 2.0, 20.0
         elif heating_on(moment, tz):
@@ -266,6 +269,7 @@ def illuminance(
     it goes off when nobody awake is left. A reading is taken whenever the
     light is switched, as a lux sensor reports a step change.
     """
+    tz = ZoneInfo(history.time_zone)
     head_count = household_presence(history)
     blinds = _sensor_spans(history, "cover", frozenset({"closed", "closing"}))
     closed = _spans_at(blinds or [])
@@ -273,7 +277,7 @@ def illuminance(
     switched: set[datetime] = set()
     light = False
     for moment in _steps(history):
-        daylight = outdoor_lux(moment) * DAYLIGHT_FACTOR
+        daylight = outdoor_lux(moment, tz) * DAYLIGHT_FACTOR
         if closed(moment):
             daylight *= BLIND_FACTOR
         awake, _ = head_count(moment)

@@ -10,7 +10,7 @@ any two windows agreeing on their overlap).
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 import hashlib
 from itertools import pairwise
 import json
@@ -40,6 +40,7 @@ from harness.plugins.aod import (
 )
 from harness.profiles import CHANNELS, AreaSpec, Profile, area_entities, get_profile
 from harness.spans import complement, intersect
+from harness.timeline import wall_time
 
 TZ_NAME = "Europe/London"
 TZ = ZoneInfo(TZ_NAME)
@@ -1013,3 +1014,44 @@ class TestRoomNames:
             for entities in area_entities(ensuite).values()
             for entity in entities
         )
+
+
+class TestClockChanges:
+    """The nights the clocks change must not fold anyone's day back on itself."""
+
+    @pytest.mark.parametrize(
+        ("night", "label"),
+        [(datetime(2025, 3, 30), "forward"), (datetime(2025, 10, 26), "back")],
+    )
+    def test_no_one_overlaps_themselves(self, night: datetime, label: str) -> None:
+        start = night.replace(tzinfo=TZ).astimezone(UTC) - timedelta(hours=6)
+        end = start + timedelta(days=2)
+        for seed in range(200):
+            people = household.timelines(
+                FAMILY, start=start, end=end, time_zone=TZ_NAME, seed=str(seed)
+            )
+            for slug, timeline in people.items():
+                for before, after in pairwise(timeline):
+                    assert after.start >= before.end, (
+                        label,
+                        seed,
+                        slug,
+                        before,
+                        after,
+                    )
+
+    def test_wall_times_never_run_backwards(self) -> None:
+        for night in (date(2025, 3, 30), date(2025, 10, 26), date(2026, 3, 29)):
+            moments = [
+                wall_time(night, hours / 4, TZ)
+                for hours in range(4 * 25)  # every quarter hour, 00:00-24:00
+            ]
+            assert moments == sorted(moments)
+
+    def test_the_gap_lands_on_the_moment_the_clocks_change(self) -> None:
+        night = date(2025, 3, 30)
+        changed = datetime(2025, 3, 30, 1, 0, tzinfo=UTC)
+        for hour in (1.0, 1.5, 1.92):
+            assert wall_time(night, hour, TZ) == changed
+        assert wall_time(night, 2.0, TZ) == changed
+        assert wall_time(night, 2.5, TZ) == changed + timedelta(minutes=30)

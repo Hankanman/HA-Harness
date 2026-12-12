@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date, datetime
 from itertools import pairwise
 import random
 from zoneinfo import ZoneInfo
@@ -20,6 +20,7 @@ from ..timeline import (  # noqa: F401
     UNLOADING,
     Lives,
     Segment,
+    wall_time,
 )
 from .at_home import _home_stretch, _hops, _person_day
 from .calendar import DayContext, _g, day_context
@@ -46,9 +47,7 @@ from .plans import _walks
 
 def _at(day: date, hours: float, tz: ZoneInfo) -> datetime:
     """A local hour of ``day`` (past 24 is the next day) as aware UTC."""
-    whole, rest = divmod(hours, 24.0)
-    local = datetime.combine(day + timedelta(days=int(whole)), time(), tzinfo=tz)
-    return (local + timedelta(seconds=round(rest * 3600))).astimezone(UTC)
+    return wall_time(day, hours, tz)
 
 
 def _escort(

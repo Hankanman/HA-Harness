@@ -268,6 +268,36 @@ def phone_counts(
     return counts
 
 
+def wall_time(day: date, hours: float, tz: ZoneInfo) -> datetime:
+    """A local wall-clock hour of ``day`` (past 24 is the next day) as aware UTC.
+
+    Wall times map to instants monotonically, so a day's segments never run
+    backwards. The night the clocks go forward has no 01:00-02:00 (in
+    London): those times land on the moment the clocks change, which leaves a
+    segment that lies inside the gap with no length. On the night they go
+    back, the repeated hour is taken as its first pass.
+    """
+    whole, rest = divmod(hours, 24.0)
+    wall = datetime.combine(day + timedelta(days=int(whole)), time()) + timedelta(
+        seconds=round(rest * 3600)
+    )
+    after = wall.replace(tzinfo=tz, fold=0).astimezone(UTC)
+    if after.astimezone(tz).replace(tzinfo=None) == wall:
+        return after
+    # Nonexistent: it falls in the gap. The first instant on the later
+    # offset is where the clocks changed.
+    before = wall.replace(tzinfo=tz, fold=1).astimezone(UTC)
+    later = after.astimezone(tz).utcoffset()
+    low, high = before, after
+    while high - low > timedelta(seconds=1):
+        mid = low + (high - low) / 2
+        if mid.astimezone(tz).utcoffset() == later:
+            high = mid
+        else:
+            low = mid
+    return high.replace(microsecond=0)
+
+
 def sun_times(day: date, tz: ZoneInfo) -> tuple[datetime, datetime]:
     """Sunrise and sunset at the house on a local date, aware UTC."""
     observer = LocationInfo(latitude=LATITUDE, longitude=LONGITUDE).observer
@@ -325,13 +355,10 @@ def blind_moves(
     last = end.astimezone(tz).date()
     while day <= last:
         rise, set_ = sun_times(day, tz)
-        local_midnight = datetime.combine(day, time(), tzinfo=tz).astimezone(UTC)
-        six = local_midnight + timedelta(hours=6)
+        six = wall_time(day, 6, tz)
         open_after = six if bedroom else max(six, rise)
-        close_after = (
-            max(local_midnight + timedelta(hours=19.5), set_) if bedroom else set_
-        )
-        midnight = local_midnight + timedelta(days=1)
+        close_after = max(wall_time(day, 19.5, tz), set_) if bedroom else set_
+        midnight = wall_time(day, 24, tz)
         # Nobody opens the blinds with under an hour of the day left.
         if (
             opened := first_in(open_after, close_after - timedelta(hours=1))

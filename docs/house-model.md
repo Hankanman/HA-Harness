@@ -16,9 +16,12 @@ the joins. The joins are not yet fully seamless, though: each day the live
 simulation plans starts the room air and the stateful sensors (blinds, the
 lock, a running appliance) from scratch, so a bedroom's temperature or a blind
 can jump at that moment. Judge an integration on whole days, not on the minutes
-around a join. For some seeds the
-night the clocks go forward also has people's plans overlapping by up to an
-hour between 01:00 and 03:00 (the default seed, 1234, does in 2025).
+around a join.
+
+The nights the clocks change are handled in the instance's own zone: when they
+go forward, the hour that doesn't exist has no length in anyone's day, and
+when they go back, the repeated hour is lived once. So are the daily
+temperature swing and the day's cloud, which follow the local clock.
 
 ## The family
 
