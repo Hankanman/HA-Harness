@@ -681,6 +681,91 @@ class TestSnapshots:
         with pytest.raises(snapshots.SnapshotError, match="running"):
             snapshots.create(built, "x", directory=tmp_path / "snaps")
 
+    def test_a_failed_reinstall_leaves_the_old_instance_in_place(
+        self,
+        built: instance_module.Instance,
+        tmp_path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        saved = snapshots.create(built, "month", directory=tmp_path / "snaps")
+        target = bare(tmp_path / "instances" / "copy", seed=77)
+
+        def offline(_self: instance_module.Instance) -> None:
+            raise instance_module.InstanceError("can't download the release")
+
+        monkeypatch.setattr(instance_module.Instance, "install_code", offline)
+        with pytest.raises(instance_module.InstanceError, match="download"):
+            snapshots.unpack(saved, target.path, force=True)
+
+        # The old instance, not a half-restored one with no code.
+        assert instance_module.Instance.load(target.path).meta["seed"] == 77
+        assert sorted(p.name for p in target.path.parent.iterdir()) == ["copy", "house"]
+
+    def test_a_failed_reinstall_into_a_new_place_leaves_nothing(
+        self,
+        built: instance_module.Instance,
+        tmp_path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        saved = snapshots.create(built, "month", directory=tmp_path / "snaps")
+        target = tmp_path / "instances" / "fresh"
+
+        def offline(_self: instance_module.Instance) -> None:
+            raise instance_module.InstanceError("can't download the release")
+
+        monkeypatch.setattr(instance_module.Instance, "install_code", offline)
+        with pytest.raises(instance_module.InstanceError):
+            snapshots.unpack(saved, target)
+        assert not target.exists()
+        assert not target.with_name(".fresh.restoring").exists()
+
+    def _restore(self, saved, target, monkeypatch, *extra: str) -> int:
+        args = parser().parse_args(
+            ["restore", str(saved.path), "--dir", str(target), "--no-start", *extra]
+        )
+        monkeypatch.setattr(harness_cli.commands, "_port_free", lambda _port: True)
+        return harness_cli.commands.cmd_restore(args)
+
+    def test_a_snapshot_of_plain_home_assistant_is_not_caught_up(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        made = bare(tmp_path / "instances" / "plain", profile_name=None)
+        db = made.path / snapshots.RECORDER_DB
+        with sqlite3.connect(db) as connection:
+            connection.execute("CREATE TABLE states (last_updated_ts FLOAT)")
+            connection.execute(
+                "INSERT INTO states VALUES (?)",
+                ((datetime.now(UTC) - timedelta(hours=3)).timestamp(),),
+            )
+        saved = snapshots.create(made, "plain", directory=tmp_path / "snaps")
+        assert saved.lived_until is not None
+        ran: list[object] = []
+        monkeypatch.setattr(backfill, "run", lambda *a, **k: ran.append(a))
+
+        code = self._restore(saved, tmp_path / "instances" / "again", monkeypatch)
+
+        assert code == 0
+        assert ran == [], "there is no house to live the gap with"
+
+    def test_a_failed_catch_up_is_one_line_not_a_traceback(
+        self, built: instance_module.Instance, tmp_path, monkeypatch, capsys
+    ) -> None:
+        saved = snapshots.create(built, "month", directory=tmp_path / "snaps")
+
+        def fails(*_args: object, **_kwargs: object) -> None:
+            raise RuntimeError("backfill failed (exit 1): boom")
+
+        monkeypatch.setattr(backfill, "run", fails)
+
+        code = self._restore(saved, tmp_path / "instances" / "again", monkeypatch)
+
+        err = capsys.readouterr().err
+        assert code == 1
+        assert "catching up failed" in err
+        assert "boom" in err
+        assert "Traceback" not in err
+        assert (tmp_path / "instances" / "again").is_dir(), "it is restored"
+
     def test_restoring_links_the_devices_again(
         self, built: instance_module.Instance, tmp_path
     ) -> None:
