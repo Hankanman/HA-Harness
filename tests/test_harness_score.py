@@ -95,6 +95,34 @@ class TestScoreArea:
 
 
 class TestTruth:
+    @pytest.mark.parametrize("fragment", [b'{"window": [', b'{"area": "\xc3'])
+    def test_interrupted_write(self, tmp_path, fragment, caplog) -> None:
+        path = tmp_path / score.TRUTH_FILE
+        score.TruthLog(path).window(*_span(0, 10))
+        with path.open("ab") as handle:
+            handle.write(fragment)
+
+        before = path.read_bytes()
+        assert score.read_truth(path).covered == [_span(0, 10)]
+        assert "incomplete" in caplog.text
+        assert path.read_bytes() == before
+
+        score.TruthLog(path).window(*_span(20, 30))
+        assert score.read_truth(path).covered == [_span(0, 10), _span(20, 30)]
+
+    def test_valid_record_missing_only_newline(self, tmp_path) -> None:
+        path = tmp_path / score.TRUTH_FILE
+        score.TruthLog(path).window(*_span(0, 10))
+        path.write_bytes(path.read_bytes().rstrip(b"\n"))
+        score.TruthLog(path).window(*_span(20, 30))
+        assert score.read_truth(path).covered == [_span(0, 10), _span(20, 30)]
+
+    def test_complete_bad_line_is_not_silently_dropped(self, tmp_path) -> None:
+        path = tmp_path / score.TRUTH_FILE
+        path.write_bytes(b"{bad}\n")
+        with pytest.raises(ValueError):
+            score.read_truth(path)
+
     def test_windows_gaps_and_later_runs(self, tmp_path) -> None:
         path = tmp_path / score.TRUTH_FILE
         log = score.TruthLog(path, reset=True)
