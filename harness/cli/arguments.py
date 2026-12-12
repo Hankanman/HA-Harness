@@ -5,8 +5,10 @@ from __future__ import annotations
 import argparse
 import math
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .. import backfill, plugins
+from ..instance.base import safe_name
 from ..plugins import Plugin
 from ..profiles import DEFAULT_PROFILE, PROFILES
 
@@ -15,6 +17,39 @@ DEFAULT_ROOT = Path("instances")
 
 #: ``--with none``: install no integration.
 NONE = "none"
+
+
+def port_number(text: str) -> int:
+    """``--port``: 0 for any free port, else a port number."""
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number") from None
+    if not 0 <= value <= 65535:
+        raise argparse.ArgumentTypeError(f"{value} is not a port (0-65535)")
+    return value
+
+
+def _days(text: str) -> int:
+    """``--days``: how many days of history, 0 or more."""
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number") from None
+    if value < 0:
+        raise argparse.ArgumentTypeError(f"{value} is negative; 0 for no history")
+    return value
+
+
+def _time_zone(text: str) -> str:
+    """``--time-zone``: an IANA zone name this machine knows."""
+    try:
+        _ = ZoneInfo(text)
+    except ZoneInfoNotFoundError, ValueError, OSError:
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a time zone it knows (try Europe/London or UTC)"
+        ) from None
+    return text
 
 
 def project() -> Path:
@@ -33,7 +68,7 @@ def instance_path(args: argparse.Namespace) -> Path:
     """
     if args.dir:
         return Path(args.dir)
-    return DEFAULT_ROOT / args.name
+    return DEFAULT_ROOT / safe_name(args.name, "instance name")
 
 
 def add_target_arguments(parser: argparse.ArgumentParser) -> None:
@@ -119,7 +154,7 @@ def add_build_arguments(
     )
     parser.add_argument(
         "--days",
-        type=int,
+        type=_days,
         default=14,
         help="days of synthetic history to seed, 0 for none (default: 14)",
     )
@@ -137,6 +172,7 @@ def add_build_arguments(
     )
     parser.add_argument(
         "--time-zone",
+        type=_time_zone,
         default="Europe/London",
         help=(
             "instance time zone; routines run on local time, so a zone with "
@@ -145,7 +181,7 @@ def add_build_arguments(
     )
     parser.add_argument(
         "--port",
-        type=int,
+        type=port_number,
         default=0,
         help="port to listen on, 0 picks a free one (default: 0)",
     )

@@ -136,6 +136,30 @@ def is_started_by_harness(pid: int, marker: str, path: Path) -> bool:
     return str(path) in line or str(path.absolute()) in line
 
 
+def safe_name(value: str, what: str) -> str:
+    r"""A name that is one path component, for a directory or a file.
+
+    Instance names and snapshot labels become paths under a fixed folder, so
+    a ``/``, a ``\\`` or a ``..`` in one would write somewhere else.
+
+    Args:
+        value: The name.
+        what: What it is called in the message (``instance name``, ``label``).
+
+    Returns:
+        The name, unchanged.
+
+    Raises:
+        InstanceError: If it is empty or would leave its folder.
+    """
+    if not value or value in {".", ".."} or any(c in value for c in "/\\\0"):
+        raise InstanceError(
+            f"{what} {value!r} can't be used: it must be a plain name, with no "
+            "'/', '\\' or '..' (use --dir for a path)"
+        )
+    return value
+
+
 def free_port() -> int:
     """Pick a free TCP port on localhost.
 
@@ -160,10 +184,16 @@ class Record:
     meta: dict[str, Any]
 
     def save(self) -> None:
-        """Write the marker file back to disk."""
-        (self.path / MARKER).write_text(
-            json.dumps(self.meta, indent=2), encoding="utf-8"
-        )
+        """Write the marker file back to disk.
+
+        Written aside and moved into place, so a reader (the terminal UI,
+        the simulation) never sees it half written, and a crash leaves the
+        old one.
+        """
+        target = self.path / MARKER
+        partial = target.with_name(f"{target.name}.{os.getpid()}.tmp")
+        _ = partial.write_text(json.dumps(self.meta, indent=2), encoding="utf-8")
+        _ = partial.replace(target)
 
     # -- integrations ---------------------------------------------------
 

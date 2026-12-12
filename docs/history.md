@@ -109,8 +109,11 @@ when its house last lived up to now (if that is more than a minute), so a
 snapshot from weeks ago comes back current. "Last lived" is read from the
 recorder's latest state, so a snapshot of an instance that sat stopped catches
 up from the right place. The catch-up uses a fresh seed. `--no-catch-up`
-restores it exactly as saved. If the port is taken (the instance it came from
-is still running), a free one is picked, even one given with `--port`.
+restores it exactly as saved. If the snapshot's port is taken (the instance it
+came from is still running), a free one is picked and said so; a port given with
+`--port` that is taken fails before anything is restored. The port is always
+pinned again to loopback, so a snapshot from before that was enforced doesn't
+keep listening on every interface.
 
 Run `snapshot`, `snapshots` and `restore` from the same directory: snapshots
 live under its `instances/snapshots/`. An archive holds the instance's

@@ -18,6 +18,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 #: Where a line of output goes.
 Log = Callable[[str], None]
@@ -54,13 +55,18 @@ class NewInstance:
         Returns:
             One message per fault; empty when it can be built.
         """
-        found = []
+        found: list[str] = []
         if not NAME.fullmatch(self.name):
             found.append("the name must be letters, digits, '.', '_' or '-'")
         if self.days < 0:
             found.append("days can't be negative")
         if not self.time_zone.strip():
             found.append("a time zone is needed")
+        else:
+            try:
+                _ = ZoneInfo(self.time_zone.strip())
+            except ZoneInfoNotFoundError, ValueError, OSError:
+                found.append(f"{self.time_zone.strip()!r} is not a time zone")
         return found
 
 

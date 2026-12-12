@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import UTC, datetime, timedelta
+from http.client import HTTPMessage
 import io
 import json
 import os
@@ -26,6 +27,7 @@ import sys
 import tarfile
 import time
 from unittest.mock import Mock
+import urllib.error
 
 import pytest
 import yaml
@@ -36,11 +38,14 @@ from harness import (
     history,
     instance as instance_module,
     mock_config,
+    plugins,
     score,
     simulate,
     snapshots,
+    sources,
     storage,
 )
+from harness.client import ApiError
 from harness.plugins import devices, household as household_plugin
 from harness.profiles import (
     CHANNELS,
@@ -1394,3 +1399,269 @@ class TestStartingIsInterrupted:
         with pytest.raises(KeyboardInterrupt):
             harness_cli.running.ensure_running(instance)  # type: ignore[arg-type]
         assert instance.stopped == 0
+
+
+class TestCommandLineRobustness:
+    """Mistakes at the command line end in a message, not a traceback.
+
+    Nor in a file written where it was never meant to go.
+    """
+
+    @pytest.mark.parametrize(
+        ("flag", "value", "message"),
+        [
+            ("--port", "99999", "not a port"),
+            ("--port", "-1", "not a port"),
+            ("--port", "http", "not a number"),
+            ("--days", "-5", "negative"),
+            ("--time-zone", "Foo/Bar", "not a time zone"),
+        ],
+    )
+    def test_nonsense_values_are_refused_before_anything_is_built(
+        self, flag: str, value: str, message: str, tmp_path, capsys
+    ) -> None:
+        with pytest.raises(SystemExit) as stopped:
+            parser().parse_args(["new", "--dir", str(tmp_path / "x"), flag, value])
+        assert stopped.value.code == 2
+        assert message in capsys.readouterr().err
+        assert not (tmp_path / "x").exists()
+
+    def test_sensible_values_are_accepted(self) -> None:
+        args = parser().parse_args(
+            ["new", "--port", "8123", "--days", "0", "--time-zone", "UTC"]
+        )
+        assert (args.port, args.days, args.time_zone) == (8123, 0, "UTC")
+
+    @pytest.mark.parametrize("name", ["../../zz", "a/b", "..", "a\\b", ""])
+    def test_a_name_that_leaves_its_folder_is_refused(
+        self, name: str, tmp_path, monkeypatch: pytest.MonkeyPatch, capsys
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        code = harness_cli.main(["new", "--name", name, "--with", "none"])
+
+        assert code == 2
+        assert "plain name" in capsys.readouterr().err
+        assert not (tmp_path.parent / "zz").exists()
+        assert not (tmp_path / "instances").exists()
+
+    @pytest.mark.parametrize("label", ["../x", "a/b", ".."])
+    def test_a_snapshot_label_cannot_leave_the_snapshot_folder(
+        self, label: str, tmp_path
+    ) -> None:
+        made = bare(tmp_path / "inst")
+        with pytest.raises(snapshots.SnapshotError, match="plain name"):
+            snapshots.create(made, label, directory=tmp_path / "snaps")
+        assert not list(tmp_path.rglob("*.tar.zst*"))
+
+    def test_the_snapshot_command_refuses_such_a_label_too(
+        self, tmp_path, capsys
+    ) -> None:
+        made = bare(tmp_path / "inst")
+        code = harness_cli.main(
+            ["snapshot", "--dir", str(made.path), "--label", "../x"]
+        )
+        assert code == 2
+        assert "plain name" in capsys.readouterr().err
+
+    def test_an_unfinished_build_says_so_and_can_be_destroyed(
+        self, tmp_path, capsys
+    ) -> None:
+        path = tmp_path / "half"
+        path.mkdir()
+        (path / instance_module.MARKER).write_text('{"building": true}')
+
+        assert harness_cli.main(["info", "--dir", str(path)]) == 2
+        err = capsys.readouterr().err
+        assert "never finished" in err
+        assert "destroy" in err
+        assert harness_cli.main(["destroy", "--dir", str(path)]) == 0
+        assert not path.exists()
+
+    def test_an_unfinished_build_is_replaced_by_new_force(self, tmp_path) -> None:
+        path = tmp_path / "half"
+        path.mkdir()
+        (path / instance_module.MARKER).write_text('{"building": true}')
+
+        made = bare(path, force=True)
+
+        assert made.meta["profile"] == "minimal"
+        assert instance_module.Instance.load(path).meta["port"] == 8123
+
+    @pytest.mark.parametrize("text", ["{not json", "[1, 2]", ""])
+    def test_a_corrupt_marker_is_one_message(self, text: str, tmp_path, capsys) -> None:
+        path = tmp_path / "bad"
+        path.mkdir()
+        (path / instance_module.MARKER).write_text(text)
+
+        assert harness_cli.main(["info", "--dir", str(path)]) == 2
+        assert "destroy" in capsys.readouterr().err
+        assert harness_cli.main(["destroy", "--dir", str(path)]) == 2, (
+            "a marker that can't be read is not deleted on a guess"
+        )
+
+    def test_one_unreadable_snapshot_does_not_hide_the_list(self, tmp_path) -> None:
+        made = bare(tmp_path / "inst")
+        snaps = tmp_path / "snaps"
+        snapshots.create(made, "good", directory=snaps)
+        (snaps / "broken.tar.zst").write_bytes(b"not an archive")
+
+        problems: list[str] = []
+        found = snapshots.all_snapshots(snaps, problems=problems)
+
+        assert [s.label for s in found] == ["good"]
+        assert len(problems) == 1 and "broken.tar.zst" in problems[0]
+        with pytest.raises(snapshots.SnapshotError):
+            snapshots.all_snapshots(snaps)
+
+    def test_a_snapshot_or_api_error_is_a_message(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch, capsys
+    ) -> None:
+        made = bare(tmp_path / "inst")
+
+        def refused(_path: Path, **_kwargs: object) -> None:
+            raise ApiError("GET /api failed: nobody home")
+
+        monkeypatch.setattr(instance_module.Instance, "load", staticmethod(refused))
+        assert harness_cli.main(["info", "--dir", str(made.path)]) == 2
+        assert "nobody home" in capsys.readouterr().err
+
+        def unreadable(_name: str) -> None:
+            raise snapshots.SnapshotError("can't read it")
+
+        monkeypatch.setattr(snapshots, "find", unreadable)
+        assert harness_cli.main(["restore", "x"]) == 1  # restore reports its own
+
+    def test_the_marker_is_replaced_whole_and_leaves_no_temporary(
+        self, tmp_path
+    ) -> None:
+        made = bare(tmp_path / "inst")
+        made.meta["token"] = "abc"
+        made.save()
+
+        assert instance_module.Instance.load(made.path).meta["token"] == "abc"
+        assert sorted(p.name for p in made.path.glob("harness.json*")) == [
+            "harness.json"
+        ]
+
+
+class TestRestoreOptions:
+    LIVED = datetime(2026, 11, 30, 9, 15, tzinfo=UTC)
+
+    def _saved(self, tmp_path):
+        made = bare(tmp_path / "instances" / "house")
+        return snapshots.create(made, "month", directory=tmp_path / "snaps")
+
+    def _restore(self, saved, target, monkeypatch, *extra: str) -> int:
+        args = parser().parse_args(
+            ["restore", str(saved.path), "--dir", str(target), "--no-start", *extra]
+        )
+        return harness_cli.commands.cmd_restore(args)
+
+    def test_a_port_asked_for_that_is_taken_fails_without_restoring(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch, capsys
+    ) -> None:
+        saved = self._saved(tmp_path)
+        target = tmp_path / "instances" / "copy"
+        # (the tests may not open sockets, so the taken port is a stand-in)
+        monkeypatch.setattr(harness_cli.commands, "_port_free", lambda port: False)
+
+        code = self._restore(saved, target, monkeypatch, "--port", "8123")
+
+        assert code == 1
+        assert "port 8123 is in use" in capsys.readouterr().err
+        assert not target.exists(), "nothing was restored"
+
+    def test_a_snapshots_own_port_that_is_taken_is_replaced_and_says_so(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch, capsys
+    ) -> None:
+        saved = self._saved(tmp_path)
+        monkeypatch.setattr(
+            harness_cli.commands, "_port_free", lambda port: port != 8123
+        )
+        monkeypatch.setattr(harness_cli.commands, "free_port", lambda: 9191)
+        target = tmp_path / "instances" / "copy"
+
+        assert self._restore(saved, target, monkeypatch) == 0
+
+        assert "the snapshot's 8123 is in use" in capsys.readouterr().out
+        assert instance_module.Instance.load(target).meta["port"] == 9191
+
+    def test_loopback_is_pinned_again_even_when_the_port_is_kept(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        saved = self._saved(tmp_path)
+        target = tmp_path / "instances" / "copy"
+        monkeypatch.setattr(harness_cli.commands, "_port_free", lambda _port: True)
+        pinned: list[tuple[Path, int]] = []
+        monkeypatch.setattr(
+            storage, "write_http_config", lambda path, port: pinned.append((path, port))
+        )
+
+        assert self._restore(saved, target, monkeypatch) == 0
+
+        assert pinned == [(target, 8123)]
+
+
+class TestSnapshotOfARunningInstance:
+    def test_a_restart_that_fails_does_not_hide_that_it_was_saved(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch, capsys
+    ) -> None:
+        made = bare(tmp_path / "instances" / "house")
+        state = {"running": True}
+        monkeypatch.setattr(
+            instance_module.Instance, "is_running", lambda _self: state["running"]
+        )
+        monkeypatch.setattr(
+            instance_module.Instance, "simulator_running", lambda _self: False
+        )
+        monkeypatch.setattr(
+            instance_module.Instance,
+            "stop",
+            lambda _self, **_kw: state.update(running=False),
+        )
+
+        def cannot_restart(*_args: object, **_kwargs: object) -> int:
+            raise instance_module.InstanceError("it will not come back")
+
+        monkeypatch.setattr(harness_cli.commands, "start", cannot_restart)
+        monkeypatch.chdir(tmp_path)
+
+        code = harness_cli.main(
+            ["snapshot", "--dir", str(made.path), "--label", "kept"]
+        )
+
+        captured = capsys.readouterr()
+        assert code == 2
+        assert "saved" in captured.out
+        assert "it will not come back" in captured.err
+        assert (tmp_path / "instances" / "snapshots" / "kept.tar.zst").is_file()
+
+
+class TestFetchingReleases:
+    def _fail_with(self, monkeypatch: pytest.MonkeyPatch, code: int, text: str):
+        def refuse(request, timeout):
+            raise urllib.error.HTTPError(
+                request.full_url, code, text, HTTPMessage(), None
+            )
+
+        monkeypatch.setattr(sources._OPENER, "open", refuse)  # noqa: SLF001
+
+    def test_a_rate_limit_suggests_a_token(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._fail_with(monkeypatch, 403, "rate limit exceeded")
+        with pytest.raises(plugins.PluginError, match="GITHUB_TOKEN"):
+            sources._request("https://api.github.com/x")  # noqa: SLF001
+
+    def test_a_page_that_is_not_json_is_a_clear_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            sources, "_request", lambda url, **_kw: b"<html>sign in to the wifi</html>"
+        )
+        with pytest.raises(plugins.PluginError, match="did not answer with JSON"):
+            sources._json("https://api.github.com/x")  # noqa: SLF001
+
+    def test_a_corrupt_archive_is_a_clear_error(self, tmp_path) -> None:
+        with pytest.raises(plugins.PluginError, match="not a zip file"):
+            sources._extract(b"<html>captive portal</html>", "x", tmp_path / "out")  # noqa: SLF001

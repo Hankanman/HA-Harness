@@ -6,13 +6,16 @@ import argparse
 import sys
 
 from .. import plugins
+from ..client import ApiError
 from ..instance import InstanceError
 from ..plugins import Plugin, PluginError
 from ..profiles import ProfileError, register_directory
+from ..snapshots import SnapshotError
 from .arguments import (
     _add_simulate_argument,
     add_build_arguments,
     add_target_arguments,
+    port_number,
     project,
 )
 from .commands import (
@@ -111,7 +114,7 @@ def _add_restore(subparsers: Subparsers) -> None:
     )
     restore.add_argument(
         "--port",
-        type=int,
+        type=port_number,
         default=None,
         help="port to listen on (default: the snapshot's, or a free one if taken)",
     )
@@ -218,7 +221,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         args = build_parser().parse_args(argv)
         return int(args.func(args))
-    except (InstanceError, PluginError, ProfileError) as err:
+    except (
+        InstanceError,
+        PluginError,
+        ProfileError,
+        SnapshotError,
+        ApiError,
+    ) as err:
         print(f"{colour('error', RED)}: {err}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:

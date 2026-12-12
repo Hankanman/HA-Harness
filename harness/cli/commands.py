@@ -10,8 +10,9 @@ import sys
 
 from .. import backfill, plugins, snapshots, sources, storage
 from ..instance import Instance, free_port
+from ..instance.base import safe_name
 from .arguments import instance_path, project
-from .output import BOLD, GREEN, PROG, RED, colour
+from .output import BOLD, GREEN, PROG, RED, YELLOW, colour
 from .running import build, start
 
 
@@ -39,8 +40,8 @@ def cmd_stop(args: argparse.Namespace) -> int:
 
 
 def cmd_destroy(args: argparse.Namespace) -> int:
-    """Stop and delete an instance."""
-    instance = Instance.load(instance_path(args))
+    """Stop and delete an instance, even one that was never finished."""
+    instance = Instance.load(instance_path(args), building=True)
     path = instance.path
     instance.destroy()
     print(f"destroyed {path}")
@@ -65,27 +66,37 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
     if was_running:
         print(f"stopping {instance.path} for the snapshot ...")
         instance.stop()
-    label = args.label or instance.path.name
+    label = safe_name(args.label or instance.path.name, "snapshot label")
     # A running instance is started again whatever happens to the copy (a
     # full disk, say), simulating if it was; the copy's own error still
     # carries on.
     try:
         snapshot = snapshots.create(instance, label)
-    finally:
+    except BaseException:
         if was_running:
-            start(instance, follow=False, simulating=was_simulating)
+            try:
+                _ = start(instance, follow=False, simulating=was_simulating)
+            except Exception as err:  # noqa: BLE001 - the snapshot's error matters more
+                print(f"could not start {instance.path} again: {err}", file=sys.stderr)
+        raise
     size = snapshot.path.stat().st_size / 1e6
     until = snapshot.lived_until
     print(f"{colour('saved', GREEN)} {snapshot.path} ({size:.0f} MB)")
     if until:
         print(f"  lived until   {until.astimezone():%a %d %b %Y %H:%M}")
     print(f"  restore with: {PROG} restore {label} --name <instance>")
+    # After the report, so a failed restart cannot hide that it was saved.
+    if was_running:
+        _ = start(instance, follow=False, simulating=was_simulating)
     return 0
 
 
 def cmd_snapshots(_args: argparse.Namespace) -> int:
     """List the snapshots."""
-    found = snapshots.all_snapshots()
+    problems: list[str] = []
+    found = snapshots.all_snapshots(problems=problems)
+    for problem in problems:
+        print(f"{colour('warning', YELLOW)}: {problem} (left out)", file=sys.stderr)
     if not found:
         print(f"no snapshots in {snapshots.SNAPSHOT_DIR}")
         return 0
@@ -107,6 +118,11 @@ def cmd_snapshots(_args: argparse.Namespace) -> int:
 
 def cmd_restore(args: argparse.Namespace) -> int:
     """Restore a snapshot, backfill the time since it last lived, and start it."""
+    # Asked for by number: fail before touching anything, rather than hand out
+    # another port.
+    if args.port is not None and not _port_free(args.port):
+        print(f"{colour('error', RED)}: port {args.port} is in use", file=sys.stderr)
+        return 1
     try:
         snapshot = snapshots.find(args.snapshot)
         path = instance_path(args)
@@ -116,14 +132,19 @@ def cmd_restore(args: argparse.Namespace) -> int:
         return 1
     print(f"{colour('restored', GREEN)} {snapshot.label} into {path}")
 
-    port = args.port if args.port is not None else instance.port
-    if not port or not _port_free(port):
-        port = free_port()
+    if args.port is not None:
+        port = args.port
+    else:
+        port = instance.port
+        if not port or not _port_free(port):
+            port = free_port()
+            print(f"  port          {port} (the snapshot's {instance.port} is in use)")
+    # Always pinned again, to loopback: a snapshot from before the loopback
+    # fix would otherwise keep listening on every interface.
+    storage.write_http_config(path, port)
     if port != instance.port:
-        storage.write_http_config(path, port)
         instance.meta["port"] = port
         instance.save()
-        print(f"  port          {port} (the snapshot's was taken)")
 
     until = snapshot.lived_until
     # Plain Home Assistant has recorder history too, but no house to live the

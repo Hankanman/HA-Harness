@@ -58,7 +58,7 @@ def describe(path: Path) -> InstanceRow:
         Its row; ``broken`` if the marker can't be read.
     """
     try:
-        instance = Instance.load(path)
+        instance = Instance.load(path, building=True)
         meta = instance.meta
         if meta.get("building"):
             state = "building"

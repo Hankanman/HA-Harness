@@ -28,7 +28,8 @@ import tarfile
 from typing import Any
 
 from . import sources
-from .instance import MARKER, Instance
+from .instance import MARKER, Instance, InstanceError
+from .instance.base import safe_name
 
 #: Where snapshots are kept, beside the instances (relative to where the
 #: harness runs).
@@ -143,6 +144,10 @@ def create(
     """
     if instance.is_running():
         raise SnapshotError(f"{instance.path} is running; stop it first")
+    try:
+        _ = safe_name(label, "snapshot label")
+    except InstanceError as err:
+        raise SnapshotError(str(err)) from err
     until = lived_until(instance.path)
     manifest: dict[str, Any] = {
         "label": label,
@@ -204,18 +209,42 @@ def find(name: str) -> Snapshot:
         SnapshotError: If there is no such snapshot.
     """
     candidate = Path(name)
-    path = candidate if candidate.suffix and candidate.is_file() else path_for(name)
+    if candidate.suffix and candidate.is_file():
+        path = candidate
+    else:
+        try:
+            path = path_for(safe_name(name, "snapshot label"))
+        except InstanceError as err:
+            raise SnapshotError(str(err)) from err
     if not path.is_file():
         raise SnapshotError(f"no snapshot {name!r} (looked for {path})")
     return read(path)
 
 
-def all_snapshots(directory: Path | None = None) -> list[Snapshot]:
-    """Every snapshot, newest first (in ``SNAPSHOT_DIR`` unless told)."""
+def all_snapshots(
+    directory: Path | None = None, *, problems: list[str] | None = None
+) -> list[Snapshot]:
+    """Every snapshot, newest first (in ``SNAPSHOT_DIR`` unless told).
+
+    Args:
+        directory: Where to look.
+        problems: When given, an archive that can't be read is skipped and
+            its error added here, so one bad file doesn't hide the rest.
+
+    Raises:
+        SnapshotError: If one can't be read and ``problems`` is not given.
+    """
     directory = directory or SNAPSHOT_DIR
     if not directory.is_dir():
         return []
-    found = [read(path) for path in directory.glob(f"*{SUFFIX}")]
+    found: list[Snapshot] = []
+    for path in directory.glob(f"*{SUFFIX}"):
+        try:
+            found.append(read(path))
+        except SnapshotError as err:
+            if problems is None:
+                raise
+            problems.append(str(err))
     return sorted(found, key=lambda s: s.manifest.get("created", ""), reverse=True)
 
 
