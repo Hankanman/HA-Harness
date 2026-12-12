@@ -125,6 +125,10 @@ class Instance(Installed):
             path=path,
             meta={
                 "profile": profile.name if profile else None,
+                # Where a plugin's house or plugin is found again from: they
+                # are looked up from the directory the harness runs in, which
+                # is not always the project that built this.
+                "project": str(Path.cwd().resolve()),
                 "integrations": setup.installed,
                 # No house, no history.
                 "days": days if profile else 0,

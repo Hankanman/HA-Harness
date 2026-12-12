@@ -62,7 +62,7 @@ bundled plugins are used.
 
 The harness reads `pyproject.toml` and `profiles/` from the current directory,
 so run it from the project that built an instance, for every command on that
-instance. Elsewhere its plugin, or a house the plugin offers, won't be found.
+instance. An instance remembers the project that built it, so from another directory its plugin, or a house the plugin offers, is looked for there as well, and if that is gone the error says which directory to run from.
 
 Plugins are ordinary Python, run in the harness's process. Running the harness
 in a project runs its plugins, as running its tests would, so only run it in a
@@ -112,13 +112,13 @@ its integration needs.
 
 | Attribute | Default | Meaning |
 | --- | --- | --- |
-| `name` | required | What `--with` calls it. It must be the same as its key in `[tool.harness.plugins]` or the entry point: the instance records it by `name` and finds its plugin by key, so if the two differ the instance builds but can't be used afterwards. |
+| `name` | required | What `--with` calls it. It must be the same as its key in `[tool.harness.plugins]` or the entry point (the instance records it by `name` and finds its plugin by key), and loading a plugin whose `name` differs fails naming the key to use. Left empty, it is the key. |
 | `domain` | required | The integration's Home Assistant domain, and the directory under `custom_components/` it is installed to. |
 | `title` | | Its name, for messages. |
 | `github` | `None` | `owner/repo` its releases are published in. Without it, only local sources work. |
 | `release_asset` | `None` | The release asset holding the integration. Without one, the release's source archive is used. |
 | `requires` | `("household",)` | The harness's parts it is built on, installed with it. The default gives it a lived-in house (and the `family` profile if `--profile` is not given). `()` for an integration that needs no house. |
-| `part` | `False` | Reserved for the harness's own parts. Leave it `False`: a plugin of yours with `part = True` is silently left out of the build. Likewise `requires` can only name the harness's parts. |
+| `part` | `False` | Reserved for the harness's own parts. Leave it `False`: loading a plugin of yours with `part = True` fails, and so does replacing a bundled part (`household`, `devices`, `backfill`) by that name in `[tool.harness.plugins]`. `requires` can only name the harness's parts. |
 
 ### Hooks
 
@@ -158,7 +158,7 @@ What `configure`, `seed_history` and `after_create` are told:
 | Field | Meaning |
 | --- | --- |
 | `entries` | Config entries to write into `.storage/core.config_entries`, beside the harness's own. Build them with `harness.storage.config_entry(domain, title=..., data=..., options=..., subentries=..., version=..., minor_version=...)` and `harness.storage.subentry(type, title=..., data=..., unique_id=...)`. |
-| `meta` | Notes kept in the instance's `harness.json` under the plugin's name, beside the harness's own `domain`, `asset`, `source`, `version` and `local` (don't reuse those keys), and handed back to `wait_until_ready` as `meta`. Put the entry id here. |
+| `meta` | Notes kept in the instance's `harness.json` under the plugin's name, beside the harness's own `domain`, `asset`, `source`, `version` and `local` (which always win: a plugin's note of the same name is replaced), and handed back to `wait_until_ready` as `meta`. Put the entry id here. |
 | `config` | Top-level sections to add to `configuration.yaml`. They are merged with the harness's own and with other plugins': mappings key by key, lists joined, so a plugin can add an `input_boolean` or a `template` entry beside the house's helpers. Setting the same key to a different value than something else does fails the build, naming the key and the plugin. |
 
 ### The house's entities

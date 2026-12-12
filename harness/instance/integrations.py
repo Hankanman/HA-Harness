@@ -30,7 +30,13 @@ class Installed(Running):
         Raises:
             InstanceError: If an integration's plugin is no longer available.
         """
-        available = plugins.available(Path.cwd())
+        available: dict[str, Plugin] = {}
+        errors: list[str] = []
+        for root in reversed(self.project_roots()):
+            try:
+                available.update(plugins.available(root))
+            except PluginError as err:
+                errors.append(str(err))
         found: list[tuple[Plugin, dict[str, Any]]] = []
         for name, notes in self.integrations.items():
             if notes.get("local"):
@@ -40,6 +46,7 @@ class Installed(Running):
             else:
                 raise InstanceError(
                     f"{self.path} has {name} installed, but no plugin for it"
+                    + "".join(f"; {error}" for error in errors)
                 )
         return found
 

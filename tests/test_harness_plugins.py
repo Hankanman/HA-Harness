@@ -627,3 +627,153 @@ class TestBrokenSetups:
         assert "usage:" in out.out
         # And a command that needs nothing of them runs.
         assert cli.main(["profiles"]) == 0
+
+
+class TestPluginRules:
+    """What a third-party plugin has to get right, checked rather than assumed."""
+
+    @staticmethod
+    def _project(tmp_path: Path, plugin_source: str) -> Path:
+        (tmp_path / "mine.py").write_text(plugin_source, encoding="utf-8")
+        (tmp_path / "pyproject.toml").write_text(
+            '[tool.harness.plugins]\nmine = "mine.py:plugin"\n', encoding="utf-8"
+        )
+        return tmp_path
+
+    def test_every_bundled_plugin_is_named_by_its_key(self) -> None:
+        found = plugins.available(Path("/nonexistent"))
+        assert {key: plugin.name for key, plugin in found.items()} == {
+            key: key for key in found
+        }
+
+    def test_a_plugin_named_otherwise_than_its_key_is_refused(self, tmp_path) -> None:
+        project = self._project(
+            tmp_path,
+            "from harness.plugins import Plugin\n"
+            "class P(Plugin):\n    name = 'other'\n"
+            "plugin = P()\n",
+        )
+        with pytest.raises(plugins.PluginError, match="'other'.*set name = 'mine'"):
+            plugins.available(project)
+
+    def test_a_plugin_with_no_name_is_called_by_its_key(self, tmp_path) -> None:
+        project = self._project(
+            tmp_path,
+            "from harness.plugins import Plugin\nplugin = Plugin()\n",
+        )
+        assert plugins.available(project)["mine"].name == "mine"
+
+    def test_part_is_only_for_the_harness_own_parts(self, tmp_path) -> None:
+        project = self._project(
+            tmp_path,
+            "from harness.plugins import Plugin\n"
+            "class P(Plugin):\n    name = 'mine'\n    part = True\n"
+            "plugin = P()\n",
+        )
+        with pytest.raises(plugins.PluginError, match="part = True"):
+            plugins.available(project)
+
+    def test_a_bundled_part_cannot_be_replaced(self, tmp_path) -> None:
+        (tmp_path / "pyproject.toml").write_text(
+            '[tool.harness.plugins]\nhousehold = "mine.py:plugin"\n', encoding="utf-8"
+        )
+        (tmp_path / "mine.py").write_text(
+            "from harness.plugins import Plugin\n"
+            "class P(Plugin):\n    name = 'household'\n    part = True\n"
+            "plugin = P()\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(plugins.PluginError, match="part = True"):
+            plugins.available(tmp_path)
+
+    def test_a_plugin_cannot_overwrite_the_harness_notes(self, tmp_path) -> None:
+        class Noisy(plugins.Plugin):
+            name = "noisy"
+            domain = "noisy"
+
+            def configure(self, context):
+                return plugins.Configured(meta={"version": "nonsense", "mine": 1})
+
+        local = tmp_path / "code"
+        local.mkdir()
+        (local / "manifest.json").write_text('{"domain": "noisy", "version": "1"}')
+        base = plugins.BuildContext(
+            config_dir=tmp_path / "inst",
+            profile=None,
+            code_dir=tmp_path / "inst" / "custom_components",
+        )
+        (tmp_path / "inst").mkdir()
+        setup = build.configure(
+            base, [], [(Noisy(), sources.Source(sources.LOCAL, str(local)))]
+        )
+        notes = setup.installed["noisy"]
+        assert notes["version"] != "nonsense"
+        assert notes["mine"] == 1
+
+
+class TestHouseFromAPlugin:
+    """An instance of a plugin's house opens from anywhere its project is."""
+
+    def test_the_project_is_found_again_from_elsewhere(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project = tmp_path / "proj"
+        project.mkdir()
+        (project / "pyproject.toml").write_text(
+            '[tool.harness.plugins]\nmine = "mine.py:plugin"\n', encoding="utf-8"
+        )
+        (project / "mine.py").write_text(
+            "from harness.plugins import Plugin\n"
+            "from harness.profiles import get_profile\n"
+            "from dataclasses import replace\n"
+            "class P(Plugin):\n"
+            "    name = 'mine'\n"
+            "    def profiles(self):\n"
+            "        return [replace(get_profile('couple'), name='plugin-house')]\n"
+            "plugin = P()\n",
+            encoding="utf-8",
+        )
+        monkeypatch.chdir(project)
+        PROFILES.pop("plugin-house", None)
+        plugins.register_profiles(plugins.available(project))
+        built = instance_module.Instance.create(
+            tmp_path / "inst",
+            profile_name="plugin-house",
+            days=0,
+            seed=1,
+            time_zone="UTC",
+            port=8123,
+            frontend=False,
+        )
+        assert built.meta["project"] == str(project.resolve())
+
+        # Somewhere else, with the house not registered: it is found through
+        # the project that built it.
+        PROFILES.pop("plugin-house", None)
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        monkeypatch.chdir(elsewhere)
+        reopened = instance_module.Instance.load(tmp_path / "inst")
+        assert reopened.profile.name == "plugin-house"
+        PROFILES.pop("plugin-house", None)
+
+    def test_with_the_project_gone_it_says_where_to_run_from(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        built = instance_module.Instance.create(
+            tmp_path / "inst",
+            profile_name="couple",
+            days=0,
+            seed=1,
+            time_zone="UTC",
+            port=8123,
+            frontend=False,
+        )
+        built.meta["profile"] = "vanished-house"
+        built.meta["project"] = str(tmp_path / "gone")
+        built.save()
+        monkeypatch.chdir(tmp_path)
+        with pytest.raises(
+            instance_module.InstanceError, match="vanished-house.*run the harness from"
+        ):
+            _ = instance_module.Instance.load(tmp_path / "inst").profile
