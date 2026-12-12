@@ -7,7 +7,7 @@ name: Bump Home Assistant
 # Separate jobs, so that code from newly released packages never runs with a
 # token that can write: `check` installs and tests them read-only and hands
 # over only the files it changed; `commit` (write) commits those; `report`
-# (issues only) raises an issue if either failed.
+# (issues only) raises an issue if the lookup or either of the others failed.
 
 on:
   schedule:
@@ -27,17 +27,21 @@ jobs:
     outputs:
       release: ${{ steps.bump.outputs.release }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           python-version: "3.14"
           enable-cache: false
 
       - name: Look for a newer Home Assistant
         id: bump
-        run: echo "release=$(python3 scripts/bump.py)" >> "$GITHUB_OUTPUT"
+        run: |
+          # Assigned on its own line: inside $(...) in an echo, a failing
+          # script is swallowed and the pins silently stop following.
+          release=$(python3 scripts/bump.py)
+          echo "release=$release" >> "$GITHUB_OUTPUT"
 
       - name: Test it
         if: steps.bump.outputs.release != ''
@@ -47,7 +51,7 @@ jobs:
 
       - name: Hand over the result
         if: always() && steps.bump.outputs.release != ''
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: handoff
           path: |
@@ -63,8 +67,14 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          # The same interpreter check.sh locked under, so the resolution
+          # below reproduces the lock it tested.
+          python-version: "3.14"
+          enable-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: handoff
           path: handoff
@@ -73,11 +83,16 @@ jobs:
         env:
           RELEASE: ${{ needs.check.outputs.release }}
         run: |
-          # Only the two files a bump may change are taken from the artifact,
-          # and pyproject.toml only if it differs by version numbers alone: a
-          # release builds from it, so it must not carry build configuration.
+          # pyproject.toml is taken from the artifact only if it differs by
+          # version numbers alone: a release builds from it, so it must not
+          # carry build configuration. The lock is not taken: it is resolved
+          # here, from the committed one, so what is committed is this job's
+          # own resolution — and it must reproduce the artifact's, so a
+          # handoff whose lock does not match a clean resolution fails here.
           python3 scripts/check_bump.py pyproject.toml handoff/pyproject.toml
-          cp handoff/pyproject.toml handoff/uv.lock .
+          cp handoff/pyproject.toml .
+          uv lock
+          cmp -s uv.lock handoff/uv.lock || { echo "uv.lock does not reproduce the one check tested"; exit 1; }
           changed=$(git diff --name-only | sort | tr '\n' ' ')
           [ "$changed" = "pyproject.toml uv.lock " ] || { echo "unexpected changes: $changed"; exit 1; }
           grep -q "\"homeassistant==$RELEASE\"" pyproject.toml
@@ -88,14 +103,15 @@ jobs:
 
   report:
     needs: [check, commit]
-    if: >-
-      always() && needs.check.outputs.release != '' &&
-      contains(needs.*.result, 'failure')
+    # Any failure raises an issue, including a failed lookup: a scheduled run
+    # nobody watches must not stop following Home Assistant in silence. The
+    # issue's title and text branch on whether a release was found.
+    if: always() && contains(needs.*.result, 'failure')
     runs-on: ubuntu-latest
     permissions:
       issues: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
           name: handoff
@@ -108,17 +124,25 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          title="Moving to Home Assistant $RELEASE failed"
+          if [ -n "$RELEASE" ]; then
+            title="Moving to Home Assistant $RELEASE failed"
+            lead="Moving the harness to Home Assistant $RELEASE failed, so the pins are unchanged."
+            none="(no test output: it failed before the tests ran, or in the commit step)"
+          else
+            title="Looking for a newer Home Assistant failed"
+            lead="Looking for a newer Home Assistant failed, so the pins are unchanged."
+            none="(no test output: the version lookup itself failed)"
+          fi
           existing=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
           {
-            echo "Moving the harness to Home Assistant $RELEASE failed, so the pins are unchanged."
+            echo "$lead"
             echo
             echo "Run: $RUN_URL"
             echo
             echo "Last lines of the output:"
             echo
             echo '```'
-            tail -n 150 handoff/test.log 2>/dev/null || echo "(no test output: it failed before the tests ran, or in the commit step)"
+            tail -n 150 handoff/test.log 2>/dev/null || echo "$none"
             echo '```'
           } > issue.md
           if [ -n "$existing" ]; then

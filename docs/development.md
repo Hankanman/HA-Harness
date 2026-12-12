@@ -113,9 +113,11 @@ too. It moves `homeassistant` and `pytest-homeassistant` to it and every other
 `==` pin to what that release's `requirements_all.txt` says (`scripts/bump.py`;
 ranges such as Textual's are left alone), runs `scripts/check.sh`, and commits
 `chore(deps): Home Assistant X` to `main`. `scripts/check_bump.py` refuses a
-commit that changes anything but version numbers. If the move fails, it opens
-(or comments on) an issue titled "Moving to Home Assistant X failed" and
-leaves the pins alone.
+commit that changes anything but version numbers, and the lock is resolved in
+the committing job and checked against the one `check.sh` tested. If the move
+fails it opens (or comments on) an issue titled "Moving to Home Assistant X
+failed"; if the lookup of a newer release fails, one titled "Looking for a
+newer Home Assistant failed". Either way the pins are left alone.
 
 ## Releases
 
@@ -132,12 +134,17 @@ From `main` only. The workflow:
 1. **check** numbers the release (`scripts/release.py`: this month's tags
    counted from 0), writes it into `pyproject.toml` and runs
    `scripts/check.sh`, with read-only permissions;
-2. **release** commits `chore(release): X`, tags it, pushes both to `main`
-   and creates the GitHub release, noting the Home Assistant pin;
+2. **release** commits `chore(release): X`, tags it and pushes both to `main`
+   atomically, then creates the GitHub release **as a draft**, noting the
+   Home Assistant pin;
 3. **build** builds the wheel and sdist from the tag and checks their names;
 4. **publish** uploads them to PyPI by trusted publishing, in the `pypi`
    environment;
-5. **assets** attaches them to the GitHub release.
+5. **assets** attaches them to the GitHub release;
+6. **publish-release** makes the draft public, and only once **publish** and
+   **assets** have both succeeded.
 
-If **build**, **publish** or **assets** fails, use "Re-run failed jobs" on the
-same run. A fresh run would number a new release instead.
+If **build**, **publish**, **assets** or **publish-release** fails, use
+"Re-run failed jobs" on the same run: the release stays a draft until the last
+job has run, so a failure part-way leaves nothing half-public. A fresh run
+would number a new release instead.
