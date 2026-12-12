@@ -1,0 +1,12 @@
+# Dependabot keeps the SHA-pinned actions in .github/workflows current.
+#
+# It deliberately does not touch Python dependencies: the Home Assistant pins
+# move together, owned by scripts/bump.py and the Bump workflow, and a
+# package-by-package update of one of them would break that lockstep. The dev
+# tools are pinned on their own and updated by hand.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

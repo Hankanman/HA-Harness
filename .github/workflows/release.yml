@@ -9,7 +9,8 @@ name: Release
 # over only the files it changed (never a build: it ran their code);
 # `release` (write) commits and tags those; `build` (read-only) builds the tag
 # without installing anything; `publish` (PyPI) and `assets` (write) only
-# upload that build.
+# upload that build; `publish-release` (write) makes the draft release public
+# once both have succeeded, so a failure part-way leaves nothing half-public.
 
 on:
   workflow_dispatch:
@@ -28,24 +29,28 @@ jobs:
     outputs:
       version: ${{ steps.number.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # every tag, to number the release
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           python-version: "3.14"
           enable-cache: false
 
       - name: Number the release
         id: number
-        run: echo "version=$(python3 scripts/release.py)" >> "$GITHUB_OUTPUT"
+        run: |
+          # Assigned on its own line: inside $(...) in an echo, a failing
+          # script is swallowed and the run goes on green with no version.
+          version=$(python3 scripts/release.py)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Test it
         run: scripts/check.sh
 
       - name: Hand over the result
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: handoff
           path: |
@@ -58,8 +63,14 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          # The same interpreter check.sh locked under, so the resolution
+          # below reproduces the lock it tested.
+          python-version: "3.14"
+          enable-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: handoff
           path: handoff
@@ -69,11 +80,16 @@ jobs:
           VERSION: ${{ needs.check.outputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Only these two files are taken from the artifact, and
-          # pyproject.toml only if it differs by version numbers alone: `build`
-          # builds from it, so it must not carry build configuration.
+          # pyproject.toml is taken from the artifact only if it differs by
+          # version numbers alone: `build` builds from it, so it must not carry
+          # build configuration. The lock is not taken: it is resolved here,
+          # from the committed one, so what is committed is this job's own
+          # resolution — and it must reproduce the artifact's, so a handoff
+          # whose lock does not match a clean resolution fails here.
           python3 scripts/check_bump.py pyproject.toml handoff/pyproject.toml
-          cp handoff/pyproject.toml handoff/uv.lock .
+          cp handoff/pyproject.toml .
+          uv lock
+          cmp -s uv.lock handoff/uv.lock || { echo "uv.lock does not reproduce the one check tested"; exit 1; }
           other=$(git diff --name-only | grep -vxE 'pyproject\.toml|uv\.lock' || true)
           [ -z "$other" ] || { echo "unexpected changes: $other"; exit 1; }
           grep -q "^version = \"$VERSION\"" pyproject.toml
@@ -83,8 +99,13 @@ jobs:
           # Nothing to commit if the version was already written.
           git diff --quiet || git commit -am "chore(release): $VERSION"
           git tag "$VERSION"
-          git push origin HEAD "$VERSION"
-          gh release create "$VERSION" --title "$VERSION" \
+          # Atomic: if main moved, the branch is rejected and the tag is
+          # rejected with it, instead of leaving an orphan tag behind.
+          git push --atomic origin HEAD "$VERSION"
+          # A draft until publish and assets have both succeeded: a failure
+          # part-way must not leave a public release that isn't on PyPI.
+          # publish-release makes it public at the end.
+          gh release create "$VERSION" --draft --title "$VERSION" \
             --notes "For Home Assistant $homeassistant." --generate-notes
 
   # Builds the tag `release` pushed, in a job that has installed nothing and
@@ -95,11 +116,11 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.check.outputs.version }}
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           enable-cache: false
       - name: Build exactly the release
@@ -109,7 +130,7 @@ jobs:
           uv build
           [ "$(ls dist | sort | tr '\n' ' ')" = "ha_harness-$VERSION-py3-none-any.whl ha_harness-$VERSION.tar.gz " ] \
             || { echo "unexpected build output:"; ls dist; exit 1; }
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
           path: dist/
@@ -123,7 +144,7 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
           path: dist
@@ -135,7 +156,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
           path: dist
@@ -144,4 +165,23 @@ jobs:
           VERSION: ${{ needs.check.outputs.version }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release upload "$VERSION" dist/*
+        # --clobber, so re-running a failed upload replaces what it attached
+        # instead of failing on the asset that is already there.
+        run: gh release upload --clobber "$VERSION" dist/*
+
+  # The last job: makes the draft release public, and only once the PyPI
+  # upload and the assets have both succeeded. If an earlier job failed this
+  # one stays skipped and the release stays a draft — re-run what failed,
+  # then publish by hand with `gh release edit <version> --draft=false`.
+  publish-release:
+    needs: [check, publish, assets]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the draft release
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release edit "$VERSION" --draft=false
