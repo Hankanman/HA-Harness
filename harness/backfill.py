@@ -33,10 +33,13 @@ import sqlite3
 import subprocess
 import sys
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import freezegun
 import yaml
+
+if TYPE_CHECKING:
+    from .simulate import Change
 
 #: Interval timers at least this fast are housekeeping, not stops.
 _HOUSEKEEPING_SECONDS = 5.0
@@ -248,6 +251,18 @@ async def _apply(hass: Any, knob: str, state: str) -> None:
     )
 
 
+#: How far behind the real present the replay may finish: a stretch shorter
+#: than this is not worth planning, and is only skipped over.
+CATCH_UP_GAP = timedelta(minutes=5)
+
+
+def catch_up_span(
+    lived_to: datetime, now: datetime
+) -> tuple[datetime, datetime] | None:
+    """The stretch still to live, or ``None`` once the replay is up to date."""
+    return (lived_to, now) if now - lived_to > CATCH_UP_GAP else None
+
+
 async def replay(
     config_dir: Path,
     *,
@@ -348,20 +363,65 @@ async def replay(
 
             reported = _real_seconds()
             next_drain = start + DRAIN_EVERY
-            for index, change in enumerate(changes):
-                stops += await _advance_to(hass, frozen, change.at)
-                if change.at >= next_drain:
-                    await _drain_recorder(hass, frozen)
-                    next_drain = change.at + DRAIN_EVERY
-                await _apply(hass, change.knob, change.state)
-                if _real_seconds() - reported >= _REPORT_EVERY:
-                    reported = _real_seconds()
-                    done = (change.at - start) / (end - start)
-                    log(
-                        f"  {done:5.1%}  {dt_util.as_local(change.at):%a %d %b %H:%M}"
-                        f"  {index + 1}/{len(changes)} changes"
-                        f"  {_real_seconds() - wall:.0f}s"
+
+            async def live(
+                lived: list[Change], first: datetime, last: datetime
+            ) -> None:
+                """Apply ``lived`` through the clock, ``first`` to ``last``."""
+                nonlocal stops, reported, next_drain
+                for index, change in enumerate(lived):
+                    stops += await _advance_to(hass, frozen, change.at)
+                    if change.at >= next_drain:
+                        await _drain_recorder(hass, frozen)
+                        next_drain = change.at + DRAIN_EVERY
+                    await _apply(hass, change.knob, change.state)
+                    if _real_seconds() - reported >= _REPORT_EVERY:
+                        reported = _real_seconds()
+                        done = (change.at - first) / (last - first)
+                        log(
+                            f"  {done:5.1%}  "
+                            f"{dt_util.as_local(change.at):%a %d %b %H:%M}"
+                            f"  {index + 1}/{len(lived)} changes"
+                            f"  {_real_seconds() - wall:.0f}s"
+                        )
+
+            await live(changes, start, end)
+            # The real present moved on while that ran, perhaps by hours for a
+            # long backfill, and the sensors stood where the plan left them
+            # for all of it. Live that stretch too, and the one that took,
+            # until the clock has caught up (each pass is shorter than the
+            # one before: it replays faster than real time).
+            lived_to = end
+            passes = 0
+            while until is None and (
+                span := catch_up_span(
+                    lived_to, freezegun.api.real_datetime.now(dt_util.UTC)
+                )
+            ):
+                passes += 1
+                first, last = span
+                last = last.replace(microsecond=0)
+                more = [
+                    change
+                    for change in simulate.plan(
+                        instance.profile,
+                        start=first,
+                        hours=(last - first).total_seconds() / 3600,
+                        time_zone=str(instance.meta["time_zone"]),
+                        seed=f"{seed}:caught-up:{passes}",
+                        household_seed=household_seed or seed,
+                        carry_state=True,
+                        truth=truth,
                     )
+                    if change.knob
+                ]
+                took = timedelta(seconds=round((last - first).total_seconds()))
+                log(
+                    f"backfill: catching up the {took} it took, {len(more)} sensor changes"
+                )
+                await live(more, first, last)
+                changes += more
+                lived_to = last
             # Catch up to the real present, which moved on while this ran
             # (not when told where to end).
             while until is None and (
