@@ -196,6 +196,43 @@ class TestSources:
         assert aod.code_entry_version(installed) == (20, 0)
         assert fetched == ["u"]
 
+    def test_the_source_archive_asks_for_the_api_media_type(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A release with no matching asset falls back to the archive (#31).
+
+        The API's zipball endpoint answers ``application/octet-stream`` with
+        415, so the fallback has to ask for its own media type.
+        """
+        bundle = io.BytesIO()
+        with zipfile.ZipFile(bundle, "w") as archive:
+            archive.writestr(
+                f"top/custom_components/{DOMAIN}/manifest.json",
+                '{"version": "1.0"}',
+            )
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+        monkeypatch.setattr(
+            sources,
+            "_release",
+            lambda _repo, _name: {
+                "assets": [{"name": "other.zip", "browser_download_url": "u"}],
+                "zipball_url": "z",
+            },
+        )
+        asked: list[tuple[str, str]] = []
+        monkeypatch.setattr(
+            sources,
+            "_request",
+            lambda url, *, accept: asked.append((url, accept)) or bundle.getvalue(),
+        )
+        source = sources.Source(sources.RELEASE, "2026.11.3", aod.plugin.github)
+        config = tmp_path / "inst"
+        config.mkdir()
+
+        sources.install(source, DOMAIN, config, aod.plugin.release_asset)
+
+        assert asked == [("z", "application/vnd.github+json")]
+
     def test_an_archive_escaping_its_folder_is_refused(self, tmp_path) -> None:
         bundle = io.BytesIO()
         with zipfile.ZipFile(bundle, "w") as archive:
