@@ -2069,8 +2069,8 @@
                 "code": "reportUnusedCallResult",
                 "range": {
                     "startColumn": 4,
-                    "endColumn": 5,
-                    "lineCount": 13
+                    "endColumn": 79,
+                    "lineCount": 1
                 }
             }
         ],

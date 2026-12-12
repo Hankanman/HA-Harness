@@ -155,7 +155,7 @@ What `configure`, `seed_history` and `after_create` are told:
 | --- | --- |
 | `entries` | Config entries to write into `.storage/core.config_entries`, beside the harness's own. Build them with `harness.storage.config_entry(domain, title=..., data=..., options=..., subentries=..., version=..., minor_version=...)` and `harness.storage.subentry(type, title=..., data=..., unique_id=...)`. |
 | `meta` | Notes kept in the instance's `harness.json` under the plugin's name, beside the harness's own `domain`, `asset`, `source`, `version` and `local` (don't reuse those keys), and handed back to `wait_until_ready` as `meta`. Put the entry id here. |
-| `config` | Top-level sections to add to `configuration.yaml`. A section replaces the harness's own of the same name rather than merging with it, so don't return `input_boolean`, `input_number`, `input_select`, `input_button`, `template`, `person`, `recorder`, `logger` or `homeassistant`: the house's helpers and devices are built from those. |
+| `config` | Top-level sections to add to `configuration.yaml`. They are merged with the harness's own and with other plugins': mappings key by key, lists joined, so a plugin can add an `input_boolean` or a `template` entry beside the house's helpers. Setting the same key to a different value than something else does fails the build, naming the key and the plugin. |
 
 ### The house's entities
 
