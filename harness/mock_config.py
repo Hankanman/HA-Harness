@@ -24,6 +24,8 @@ buried in missing-dependency errors for integrations nobody is testing.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from datetime import UTC, datetime
+from math import ceil
 from typing import Any
 
 import yaml
@@ -519,6 +521,18 @@ def _household_sensors(profile: Profile) -> list[dict[str, Any]]:
     return sensors
 
 
+def _keep_days(days: int, until: datetime | None) -> int:
+    """How many days the recorder keeps: the history, a week more, at least 30.
+
+    The purge counts back from the real date, so a history that ends in the
+    past (``--until``) is that much older by the time the purge looks at it.
+    """
+    age = 0
+    if until is not None:
+        age = max(0, ceil((datetime.now(UTC) - until).total_seconds() / 86400))
+    return max(30, days + age + 7)
+
+
 def build(
     profile: Profile | None,
     *,
@@ -526,6 +540,7 @@ def build(
     frontend: bool,
     port: int,
     history_days: int = 0,
+    history_until: datetime | None = None,
     domains: Iterable[str] = (),
     sections: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -547,6 +562,9 @@ def build(
             the port, and to keep the two in one place.
         history_days: Days of history the instance is built with; the
             recorder keeps at least a week longer.
+        history_until: Where that history ends, if not now. Home Assistant
+            counts what to keep from the real date, so the recorder also
+            keeps the days between there and now.
         sections: What the plugins add; ``profile_sections`` when not given.
 
     Returns:
@@ -571,7 +589,7 @@ def build(
         # all of it.
         "recorder": {
             "commit_interval": 1,
-            "purge_keep_days": max(30, history_days + 7),
+            "purge_keep_days": _keep_days(history_days, history_until),
         },
         "history": {},
         "logger": {
@@ -626,6 +644,7 @@ def render(
     frontend: bool,
     port: int,
     history_days: int = 0,
+    history_until: datetime | None = None,
     domains: Iterable[str] = (),
     sections: Mapping[str, Any] | None = None,
 ) -> str:
@@ -637,6 +656,7 @@ def render(
         frontend: Whether to load the frontend.
         port: Port to listen on.
         history_days: Days of history the instance is built with.
+        history_until: Where that history ends, if not now.
         domains: The integrations installed, logged at debug.
         sections: What the plugins add; ``profile_sections`` when not given.
 
@@ -649,6 +669,7 @@ def render(
         frontend=frontend,
         port=port,
         history_days=history_days,
+        history_until=history_until,
         domains=domains,
         sections=sections,
     )

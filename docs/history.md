@@ -42,8 +42,10 @@ and anything the backfill process itself prints (a traceback) is in
 lines of `backfill.log`.
 
 The recorder keeps `--days` plus a week, and at least 30 days, counted back
-from the real date. So the first night's purge leaves a backfill alone, but a
-build with `--until` far in the past loses its oldest days once it runs.
+from the real date; for a build with `--until` in the past it also keeps the
+days between there and now. So the first night's purge leaves a backfill alone,
+however old its `--until`. It is a fixed number of days, so an instance left
+running for weeks past that will in time lose its oldest days.
 
 The plan ends at the moment the backfill started. The time the backfill itself
 took (minutes, or hours for a long one) is not lived: the clock is moved on to
