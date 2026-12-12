@@ -7,6 +7,22 @@ lived-in house around it, run it, and score it. Everything below was run as
 written. The [plugin reference](plugins.md) lists every hook; this page is the
 shortest path to a working one.
 
+## 0. Start from the scaffold
+
+No integration yet? One command, nothing to download but the harness, writes a
+working one with its plugin already wired:
+
+```bash
+uvx ha-harness scaffold             # asks a few questions; Enter takes the default
+cd my-thing && uvx ha-harness new --name demo --days 2
+```
+
+Pick the `occupancy` start and it already scores. See
+[`scaffold`](commands.md#scaffold) for every option, and
+[`hello-occupancy`](https://github.com/Hankanman/hello-occupancy), a repository
+made this way, that you can use as a template. The rest of this page explains
+what the scaffold wrote.
+
 ## 1. Try your integration with no plugin at all
 
 Before writing anything, see whether you need a plugin. From your integration's

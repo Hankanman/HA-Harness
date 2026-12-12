@@ -1,0 +1,32 @@
+# {{name}}
+
+A Home Assistant custom integration, set up to be developed with
+[ha-harness](https://haharness.dev): a lived-in simulated house, real Home
+Assistant, and a score for what your integration does in it.
+
+## Try it
+
+From this directory, with [uv](https://docs.astral.sh/uv/) installed (nothing
+else to download):
+
+```bash
+uvx ha-harness new --name demo --days 2     # build a house, start Home Assistant
+{{score_line}}uvx ha-harness tui                            # a dashboard over it all
+uvx ha-harness destroy --name demo
+```
+
+The harness finds your integration in `custom_components/{{domain}}` and your
+plugin in `harness_plugin.py` (named in `pyproject.toml`). Edit the integration,
+restart the instance, and see what changed.
+
+## What is here
+
+| Path | What it is |
+| --- | --- |
+| `custom_components/{{domain}}/` | The integration. Search for `TODO`. |
+| `harness_plugin.py` | Tells the harness how to set the integration up for a house. |
+| `pyproject.toml` | Registers the plugin and makes it the default. |
+{{readme_rows}}
+## Install
+
+{{install}}

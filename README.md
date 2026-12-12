@@ -22,6 +22,9 @@ harness new --profile family --with custom_components/my_thing
 
 To run it without installing it: `uvx ha-harness profiles`.
 
+Writing an integration? `uvx ha-harness scaffold` asks a few questions and
+writes a working custom integration, already wired for the harness.
+
 Instances are created under `instances/` in the directory you run from, so run
 it from your integration's repo.
 

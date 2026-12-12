@@ -115,6 +115,44 @@ List the houses `--profile` can name: the bundled ones, any in the project's
 `profiles/` folder, and any a plugin adds, each with its rooms and sensors.
 The default is marked.
 
+## `scaffold`
+
+Start a new custom integration, already wired for the harness.
+
+```bash
+uvx ha-harness scaffold                       # guided: it asks
+uvx ha-harness scaffold my_thing --yes        # no questions: defaults
+uvx ha-harness scaffold my_thing --behaviour blank --platform sensor --platform switch \
+    --options-flow --no-ci --github me --dir ~/code/my-thing
+```
+
+With no flags it asks, one question at a time, with a default for each (press
+Enter to take it); a flag answers its question in advance, and `--yes` takes the
+default for every question it didn't. It needs nothing but the harness: the
+templates are in the package, so `uvx` is the whole install.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `DOMAIN` | asked | The integration's Home Assistant domain: lower-case letters, digits and `_`. |
+| `--name NAME` | from the domain | What people see. |
+| `--github HANDLE` | `your-github-handle` | The manifest's code owner, and the README's links. |
+| `--behaviour` | `occupancy` | `occupancy`: a sensor per area that follows its motion sensors, so there is something to score at once. `blank`: placeholder entities. |
+| `--platform P` | `sensor` | For `blank`: `sensor`, `binary_sensor` or `switch`; repeat for more. |
+| `--options-flow` / `--no-options-flow` | off | An options flow, with the reload on change wired up. |
+| `--tests` / `--no-tests` | on | Tests that the plugin seeds a valid entry for every house. |
+| `--ci` / `--no-ci` | on | A GitHub Actions workflow that builds a house around it and starts real Home Assistant on every push. |
+| `--hacs` / `--no-hacs` | on | `hacs.json`, and install notes in the README. |
+| `--license` | `mit` | `mit` or `none`. |
+| `--dir DIR` | `./<domain with dashes>` | Where to write it. A directory with things in it is refused unless `--force`. |
+| `--git` | | Run `git init` there. |
+
+It writes `custom_components/<domain>/` (manifest with the `version` a custom
+integration needs, config flow, platforms, translations), `harness_plugin.py`,
+and the `pyproject.toml` that registers it, so `harness new` works at once. The
+places for your code are marked `TODO`. Home Assistant's own
+`python -m script.scaffold integration` makes *core* integrations and needs a
+core checkout; this makes custom ones.
+
 ## `plugins`
 
 List the plugins the current directory can use, which one `[tool.harness]`

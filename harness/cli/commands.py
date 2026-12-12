@@ -219,3 +219,47 @@ def cmd_tui(args: argparse.Namespace) -> int:
     from .. import tui  # noqa: PLC0415 - Textual is slow to import
 
     return tui.run(Path(args.root) if args.root else None)
+
+
+def cmd_scaffold(args: argparse.Namespace) -> int:
+    """Start a new custom integration, already wired for the harness."""
+    from .. import scaffold  # noqa: PLC0415
+
+    interactive = not args.yes and sys.stdin.isatty()
+    try:
+        spec = scaffold.ask_spec(
+            args.domain,
+            {
+                "name": args.name,
+                "github": args.github,
+                "behaviour": args.behaviour,
+                "platforms": args.platform,
+                "options_flow": args.options_flow,
+                "tests": args.tests,
+                "ci": args.ci,
+                "hacs": args.hacs,
+                "license": args.license,
+            },
+            ask=input,
+            interactive=interactive,
+        )
+        target = Path(args.dir) if args.dir else Path(spec.repo)
+        if interactive and not args.dir:
+            answer = input(f"Directory [{target}]: ").strip()
+            target = Path(answer) if answer else target
+        written = scaffold.write(spec, target, force=args.force, git=args.git)
+    except scaffold.ScaffoldError as err:
+        print(f"{colour('error', RED)}: {err}", file=sys.stderr)
+        return 2
+    except EOFError, KeyboardInterrupt:
+        print("\nnothing written", file=sys.stderr)
+        return 130
+    print(f"{colour('created', GREEN)} {spec.name} in {target} ({len(written)} files)")
+    print(f"\nnext, from {target}:")
+    print(
+        "  uvx ha-harness new --name demo --days 2    # a house, around your integration"
+    )
+    if spec.behaviour == "occupancy":
+        print("  uvx ha-harness score --name demo           # grade it")
+    print("  grep -rn TODO custom_components             # where your code goes")
+    return 0
