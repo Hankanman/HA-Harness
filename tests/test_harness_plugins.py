@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import argparse
 import ast
 from collections.abc import Iterator
 from http.client import HTTPMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 from pathlib import Path
+import subprocess
 import threading
 import urllib.request
 import zipfile
@@ -16,6 +18,7 @@ import pytest
 import yaml
 
 from harness import cli, instance as instance_module, plugins, sections, sources
+from harness.cli import running as cli_running
 from harness.house.loader import load_directory
 from harness.instance import build
 from harness.plugins import aod
@@ -135,6 +138,67 @@ class TestSources:
         assert plugin.domain == "my_thing"
         source = sources.resolve(plugin, text, tmp_path)
         assert source.kind == sources.LOCAL
+
+    @pytest.mark.parametrize(
+        "spec",
+        ["aod@/home/me/code", "aod@ref:feature/x", "aod@v1/x", "aod@~/code", "aod@./c"],
+    )
+    def test_a_slash_after_the_at_does_not_make_it_a_path(self, spec: str) -> None:
+        # Only the plugin name decides: these all name aod and give a source.
+        assert not plugins.is_path_spec(spec)
+        plugin, source = plugins.resolve(spec, {"aod": aod.plugin})
+        assert plugin is aod.plugin
+        assert source == spec.partition("@")[2]
+
+    def test_a_ref_with_a_slash_is_a_ref(self, tmp_path) -> None:
+        checkout = tmp_path / "custom_components" / aod.DOMAIN
+        checkout.mkdir(parents=True)
+        (checkout / "manifest.json").write_text('{"domain": "area_occupancy"}')
+        subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+        source = sources.resolve(aod.plugin, "ref:feature/x", tmp_path)
+        assert source.kind == sources.REF
+        assert source.value == "feature/x"
+
+    def test_a_path_after_the_at_links_that_directory(self, tmp_path) -> None:
+        code = tmp_path / "my_thing"
+        code.mkdir()
+        (code / "manifest.json").write_text('{"domain": "my_thing", "version": "0.1"}')
+        source = sources.resolve(aod.plugin, str(code), tmp_path)
+        assert source == sources.Source(sources.LOCAL, str(code.resolve()))
+
+    def test_a_tag_with_a_slash_is_a_release_tag(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        asked = []
+
+        def release(repo: str, name: str) -> dict:
+            asked.append(name)
+            return {"tag_name": name}
+
+        monkeypatch.setattr(sources, "_release", release)
+        source = sources.resolve(aod.plugin, "v1/x", tmp_path)
+        assert source.kind == sources.RELEASE
+        assert asked == ["v1/x"]
+
+    def test_a_plain_directory_name_links_that_directory(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        code = tmp_path / "mydir"
+        code.mkdir()
+        (code / "manifest.json").write_text('{"domain": "my_thing", "version": "0.1"}')
+        monkeypatch.chdir(tmp_path)
+        plugin, text = plugins.resolve("mydir", {"aod": aod.plugin})
+        assert isinstance(plugin, plugins.LocalIntegration)
+        assert text == "local"
+        with pytest.raises(plugins.PluginError, match="no plugin 'absent'"):
+            plugins.resolve("absent", {"aod": aod.plugin})
+
+    def test_none_stands_alone(self) -> None:
+        args = argparse.Namespace(integrations=["none", "aod"])
+        with pytest.raises(plugins.PluginError, match="stands alone"):
+            cli_running.chosen_integrations(args, {"aod": aod.plugin})
+        args = argparse.Namespace(integrations=["none"])
+        assert cli_running.chosen_integrations(args, {"aod": aod.plugin}) == []
 
     def test_an_unknown_plugin_names_the_alternatives(self) -> None:
         with pytest.raises(plugins.PluginError, match="aod"):
