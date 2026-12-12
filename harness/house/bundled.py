@@ -16,4 +16,4 @@ from .rooms import Profile
 BUNDLED = Path(__file__).resolve().parent / "profiles"
 
 #: The shipped houses, by name.
-PROFILES: dict[str, Profile] = load_directory(BUNDLED)
+PROFILES: dict[str, Profile] = load_directory(BUNDLED, thorough=False)

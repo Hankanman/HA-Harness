@@ -398,6 +398,7 @@ def _person(
     weeks: Mapping[str, Any],
     *,
     kind: str,
+    thorough: bool = True,
 ) -> Person:
     spec = _mapping(spec, where)
     allowed = {"id", "name", "age", "weights", "phone"}
@@ -448,7 +449,7 @@ def _person(
             weeks=weeks,
             resident=kind == "resident",
         )
-        routine.check(f"{where}.routine")
+        routine.check(f"{where}.routine", _CHECK_SEEDS if thorough else 0)
         role = "adult" if kind == "resident" else GUEST
     else:
         role = spec["role"]
@@ -475,12 +476,19 @@ def _person(
     )
 
 
-def load_text(text: str, source: str = "profile") -> Profile:
+#: The seeds a person's routine is tried under when a file is loaded: a rare
+#: branch can pass one and fail another. The bundled houses are only tried
+#: under the first (they are tested on their own), which keeps start-up quick.
+_CHECK_SEEDS = (0, 1, 2)
+
+
+def load_text(text: str, source: str = "profile", *, thorough: bool = True) -> Profile:
     """Read a profile from YAML.
 
     Args:
         text: The file's contents.
         source: Its name, for messages.
+        thorough: Try each routine under several seeds, not one.
 
     Returns:
         The profile.
@@ -494,7 +502,7 @@ def load_text(text: str, source: str = "profile") -> Profile:
     except yaml.YAMLError as err:
         raise ProfileError(f"{source}: not valid YAML: {err}") from None
     try:
-        return _profile(_mapping(data, "the file"))
+        return _profile(_mapping(data, "the file"), thorough=thorough)
     except ProfileError as err:
         raise ProfileError(f"{source}: {err}") from None
     except (ValueError, TypeError, KeyError, AttributeError) as err:
@@ -555,7 +563,7 @@ def _check_follows(
         allowed.add(pet.slug)
 
 
-def _profile(data: Mapping[str, Any]) -> Profile:
+def _profile(data: Mapping[str, Any], *, thorough: bool = True) -> Profile:
     where = "the file"
     _keys(
         data,
@@ -629,7 +637,7 @@ def _profile(data: Mapping[str, Any]) -> Profile:
         if not isinstance(found, list):
             raise ProfileError(f"{key}: a list")
         return tuple(
-            _person(item, f"{key}[{n}]", spaces, weeks, kind=kind)
+            _person(item, f"{key}[{n}]", spaces, weeks, kind=kind, thorough=thorough)
             for n, item in enumerate(found)
         )
 
@@ -669,7 +677,7 @@ def _profile(data: Mapping[str, Any]) -> Profile:
     )
 
 
-def load_profile(path: Path) -> Profile:
+def load_profile(path: Path, *, thorough: bool = True) -> Profile:
     """Read a profile file.
 
     Raises:
@@ -679,11 +687,14 @@ def load_profile(path: Path) -> Profile:
         text = path.read_text(encoding="utf-8")
     except OSError as err:
         raise ProfileError(f"{path}: {err.strerror or err}") from None
-    return load_text(text, str(path))
+    return load_text(text, str(path), thorough=thorough)
 
 
 def load_directory(
-    directory: Path, *, problems: list[str] | None = None
+    directory: Path,
+    *,
+    problems: list[str] | None = None,
+    thorough: bool = True,
 ) -> dict[str, Profile]:
     """Every ``.yaml`` or ``.yml`` profile in a folder, by name.
 
@@ -691,6 +702,7 @@ def load_directory(
         directory: The folder.
         problems: When given, a file that can't be used is skipped and its
             error added here, rather than stopping at it.
+        thorough: Try each routine under several seeds.
 
     Raises:
         ProfileError: If one can't be used, or two share a name, and
@@ -703,7 +715,7 @@ def load_directory(
         p for p in directory.iterdir() if p.suffix.lower() in (".yaml", ".yml")
     ):
         try:
-            profile = load_profile(path)
+            profile = load_profile(path, thorough=thorough)
         except ProfileError as err:
             if problems is None:
                 raise

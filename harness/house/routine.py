@@ -100,20 +100,25 @@ class Time:
         base: Clock hours, or the name of a time set earlier in the day.
         offset: Hours added to it.
         jitter: Standard deviation of the noise drawn on top, in hours.
+        where: Where in the file it was written, for the error a run-time
+            fault (a name used before it is set) is reported with.
     """
 
     base: float | str
     offset: float = 0.0
     jitter: float = 0.0
+    where: str = ""
 
     def at(self, day: _Day) -> float:
         """The time, drawing its jitter from the day's random stream."""
         base = self.base
         if isinstance(base, str):
             if base not in day.scope:
+                here = f"{self.where}: " if self.where else ""
                 raise ProfileError(
-                    f"{base!r} is not set on {day.ctx.day:%A %d %B %Y}: a time can "
-                    "only use a name a block before it (or its own block) has set"
+                    f"{here}{base!r} is not set on {day.ctx.day:%A %d %B %Y}: a "
+                    "time can only use a name a block before it (or its own "
+                    "block) has set"
                 )
             base = day.scope[base]
         value = base + self.offset
@@ -150,7 +155,7 @@ def parse_time(value: Any, where: str) -> Time:
         for sign, duration in re.findall(rf"([+-])({_DURATION})", match["terms"])
     )
     jitter = _minutes(match["jitter"]) if match["jitter"] else 0.0
-    return Time(base, offset / 60.0, jitter / 60.0)
+    return Time(base, offset / 60.0, jitter / 60.0, where)
 
 
 def parse_length(value: Any, where: str) -> Time:
@@ -170,7 +175,7 @@ def parse_length(value: Any, where: str) -> Time:
             "then optionally ±5m"
         )
     jitter = _minutes(match["jitter"]) if match["jitter"] else 0.0
-    return Time(0.0, _minutes(match["length"]) / 60.0, jitter / 60.0)
+    return Time(0.0, _minutes(match["length"]) / 60.0, jitter / 60.0, where)
 
 
 def parse_weekdays(value: Any, where: str) -> tuple[int, ...]:
@@ -657,25 +662,36 @@ class Routine:
             elif kind == "first":
                 self._run(payload, day, first_only=True)
 
-    def check(self, who: str, seed: int = 0, days: int = 400) -> None:
+    def check(self, who: str, seed: int | Sequence[int] = 0, days: int = 400) -> None:
         """Plan a long run of days, to find a routine that fails on some.
+
+        A branch that is rare (a week draw, a ``chance``) can pass one seed
+        and fail another, so a file can be tried under several.
+
+        Args:
+            who: Where the routine is in the file, for the message.
+            seed: The seed, or each of several to try.
+            days: How many days to plan under each.
 
         Raises:
             ProfileError: With ``who`` and what went wrong.
         """
         start = date(2026, 1, 5)
-        for n in range(days):
-            day = start + timedelta(days=n)
-            try:
-                plan = self(day_context(seed, day), random.Random(f"check:{n}"), seed)
-            except ProfileError as err:
-                raise ProfileError(f"{who}: {err}") from None
-            if self.resident and not DAY_START <= plan.wake < plan.bed <= DAY_END:
-                raise ProfileError(
-                    f"{who}: on {day:%A %d %B %Y} they wake at {plan.wake:.2f} and "
-                    f"sleep at {plan.bed:.2f} (hours): wake must be before bed, "
-                    "between 4:00 and 28:00"
-                )
+        for each in [seed] if isinstance(seed, int) else seed:
+            for n in range(days):
+                day = start + timedelta(days=n)
+                try:
+                    plan = self(
+                        day_context(each, day), random.Random(f"check:{n}"), each
+                    )
+                except ProfileError as err:
+                    raise ProfileError(f"{who}: {err}") from None
+                if self.resident and not DAY_START <= plan.wake < plan.bed <= DAY_END:
+                    raise ProfileError(
+                        f"{who}: on {day:%A %d %B %Y} they wake at {plan.wake:.2f} and "
+                        f"sleep at {plan.bed:.2f} (hours): wake must be before bed, "
+                        "between 4:00 and 28:00"
+                    )
 
 
 def parse_routine(

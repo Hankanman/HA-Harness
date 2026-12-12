@@ -30,6 +30,12 @@ past the room's sensors, `adjacent` or `wifi_covers` naming a room that isn't
 there (or the room itself), a `let` that shadows `wake` or `bed`, and a pet
 that follows itself or a pet listed after it.
 
+A routine is also planned for 400 days under three seeds when a file is
+loaded, so a branch that fails only now and then (in an odd week's draw) is
+found at load, not in the middle of someone's simulation; the bundled houses are
+tried under one, to keep start-up quick. A name used before it is set names its
+place in the file.
+
 A name can't be offered twice. A file in `profiles/` that fails to load, or
 reuses a name, is named in a warning on stderr and left out; the other files
 and every command still work.
