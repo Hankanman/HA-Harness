@@ -426,18 +426,44 @@ def register_profiles(found: Mapping[str, Plugin]) -> None:
                 )
 
 
+def _checked(key: str, ref: str) -> Plugin:
+    """The plugin registered as ``key``, if it is what the harness assumes."""
+    plugin = _load(ref, key)
+    if not plugin.name:
+        # Nothing else to call it: the key it is registered under.
+        plugin.name = key
+    if plugin.name != key:
+        raise PluginError(
+            f"plugin {key!r} ({ref!r}) calls itself {plugin.name!r}: the name "
+            f"must be the key it is registered under, so set name = {key!r}"
+        )
+    if plugin.part and BUNDLED.get(key) != ref:
+        raise PluginError(
+            f"plugin {key!r} ({ref!r}) sets part = True, which is only for "
+            "the harness's own parts (household, devices, backfill), and "
+            "can't be replaced; leave part off"
+        )
+    return plugin
+
+
 def available(project: Path, *, problems: list[str] | None = None) -> dict[str, Plugin]:
     """Every plugin the project can use, loaded, by name.
 
+    Each is held to what the rest of the harness assumes of it: its ``name``
+    is the key it is registered under (the instance records the name and finds
+    the plugin again by that key), and only the harness's own plugins are
+    parts, since a part is built from the bundled set.
+
     Args:
         project: The directory the harness runs in.
-        problems: When given, a plugin that can't be loaded (or a
-            ``pyproject.toml`` that can't be read) is skipped and its error
-            added here, so one broken plugin doesn't stop every command.
+        problems: When given, a plugin that can't be loaded or breaks those
+            rules (or a ``pyproject.toml`` that can't be read) is skipped and
+            its error added here, so one broken plugin doesn't stop every
+            command.
 
     Raises:
-        PluginError: If one of them can't be loaded and ``problems`` is not
-            given.
+        PluginError: If one of them can't be loaded or breaks those rules and
+            ``problems`` is not given.
     """
     try:
         named = references(project)
@@ -447,9 +473,9 @@ def available(project: Path, *, problems: list[str] | None = None) -> dict[str, 
         problems.append(str(err))
         named = dict(BUNDLED)
     found: dict[str, Plugin] = {}
-    for name, ref in named.items():
+    for key, ref in named.items():
         try:
-            found[name] = _load(ref, name)
+            found[key] = _checked(key, ref)
         except PluginError as err:
             if problems is None:
                 raise

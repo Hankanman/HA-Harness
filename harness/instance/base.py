@@ -13,7 +13,8 @@ from typing import Any
 from .. import plugins
 from ..client import Client
 from ..house.loader import load_profile
-from ..profiles import PROFILES, Profile, get_profile, register_directory
+from ..plugins import PluginError
+from ..profiles import PROFILES, Profile, ProfileError, get_profile, register_directory
 
 #: Marker file identifying a directory as a harness instance. ``destroy``
 #: refuses to touch a directory without it.
@@ -138,10 +139,33 @@ class Record:
             )
         if (self.path / PROFILE_FILE).is_file():
             return load_profile(self.path / PROFILE_FILE)
-        if self.meta["profile"] not in PROFILES:
-            plugins.register_profiles(plugins.available(Path.cwd()))
-            register_directory(Path.cwd() / "profiles")
+        name = self.meta["profile"]
+        if name not in PROFILES:
+            # Looked for from here, then from the project that built it.
+            for root in self.project_roots():
+                try:
+                    plugins.register_profiles(plugins.available(root))
+                    register_directory(root / "profiles")
+                except PluginError, ProfileError:
+                    continue
+                if name in PROFILES:
+                    break
+            else:
+                home = self.meta.get("project")
+                raise InstanceError(
+                    f"{self.path} was built from the house {name!r}, which a "
+                    "plugin or a profiles/ folder offers, and it can't be found "
+                    "from here" + (f"; run the harness from {home}" if home else "")
+                )
         return get_profile(self.meta["profile"])
+
+    def project_roots(self) -> list[Path]:
+        """Where to look for what built it: here, then the project that did."""
+        roots = [Path.cwd()]
+        home = self.meta.get("project")
+        if home and Path(home).is_dir() and Path(home) != roots[0]:
+            roots.append(Path(home))
+        return roots
 
     @property
     def port(self) -> int:

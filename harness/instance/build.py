@@ -75,12 +75,14 @@ def configure(
             _add_sections(setup, configured.config, plugin.name)
             setup.contexts[plugin.name] = context
             setup.installed[plugin.name] = {
+                # The plugin's own notes first, so they can't overwrite the
+                # harness's (a plugin's ``version`` once replaced the pinned one).
+                **configured.meta,
                 "domain": plugin.domain,
                 "asset": plugin.release_asset,
                 "source": source.to_meta(),
                 "version": version,
                 "local": isinstance(plugin, LocalIntegration),
-                **configured.meta,
             }
     except PluginError as err:
         raise InstanceError(str(err)) from err
