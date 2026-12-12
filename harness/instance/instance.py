@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import contextlib
 from datetime import datetime
 import json
 from pathlib import Path
 import shutil
-from typing import Any
+from typing import Any, cast
 
 from .. import plugins
 from ..plugins import BuildContext, Plugin
@@ -83,8 +84,8 @@ class Instance(Installed):
                 )
             # Stop it first: left running, it writes into its replacement.
             if (path / MARKER).is_file():
-                old = cls(path, json.loads((path / MARKER).read_text(encoding="utf-8")))
-                old.stop()
+                with contextlib.suppress(InstanceError):
+                    cls.load(path, building=True).stop()
             cls._remove_tree(path)
 
         builtins, integrations = build.parts_for(profile_name, integrations)
@@ -161,7 +162,7 @@ class Instance(Installed):
         return instance
 
     @classmethod
-    def load(cls, path: Path) -> Instance:
+    def load(cls, path: Path, *, building: bool = False) -> Instance:
         """Open an existing instance directory.
 
         An instance built before integrations were plugins has no
@@ -169,17 +170,39 @@ class Instance(Installed):
 
         Args:
             path: The instance directory.
+            building: Open one whose build didn't finish too, which only
+                destroying or replacing it needs.
 
         Returns:
             The instance.
 
         Raises:
-            InstanceError: If the directory is not a harness instance.
+            InstanceError: If the directory is not a harness instance, its
+                notes are unreadable, or its build never finished.
         """
         marker = path / MARKER
         if not marker.is_file():
             raise InstanceError(f"{path} is not a harness instance (no {MARKER})")
-        instance = cls(path=path, meta=json.loads(marker.read_text(encoding="utf-8")))
+        try:
+            meta: Any = json.loads(marker.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as err:
+            raise InstanceError(
+                f"{marker} can't be read ({err}); destroy {path} or rebuild it "
+                "with `new --force`"
+            ) from err
+        if not isinstance(meta, dict):
+            raise InstanceError(
+                f"{marker} is not what the harness wrote; destroy {path} or "
+                "rebuild it with `new --force`"
+            )
+        meta = cast("dict[str, Any]", meta)
+        if meta.get("building") and not building:
+            raise InstanceError(
+                f"{path} was never finished: an earlier `new` failed or was "
+                f"interrupted (see {path / 'backfill.log'} if it got that far). "
+                "Run `destroy` on it, or `new --force` to build it again"
+            )
+        instance = cls(path=path, meta=meta)
         if "integrations" not in instance.meta and "building" not in instance.meta:
             instance.meta["integrations"] = {}
             for plugin in plugins.available(Path.cwd()).values():

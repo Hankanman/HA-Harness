@@ -30,6 +30,7 @@ from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
 from typing import IO, Any, override
+import urllib.error
 from urllib.parse import urlsplit
 import urllib.request
 import zipfile
@@ -152,8 +153,38 @@ def _request(url: str, *, accept: str = "application/vnd.github+json") -> bytes:
     try:
         with _OPENER.open(request, timeout=_TIMEOUT) as response:
             return bytes(response.read())
+    except urllib.error.HTTPError as err:
+        hint = ""
+        if (
+            err.code in (403, 429)
+            and "rate limit" in str(err.headers).lower() + str(err.reason).lower()
+        ):
+            hint = (
+                "; GitHub limits unauthenticated calls to 60 an hour: set "
+                "GITHUB_TOKEN to raise that"
+            )
+        elif err.code in (403, 429):
+            hint = "; if GitHub is limiting calls, set GITHUB_TOKEN"
+        raise PluginError(f"can't fetch {url}: {err}{hint}") from err
     except OSError as err:
         raise PluginError(f"can't fetch {url}: {err}") from err
+
+
+def _json(url: str) -> Any:
+    """A URL's JSON, with a clear error for anything else.
+
+    Raises:
+        PluginError: If it can't be fetched or isn't JSON (a proxy's or a
+            captive portal's HTML page, say).
+    """
+    body = _request(url)
+    try:
+        return json.loads(body)
+    except ValueError as err:
+        raise PluginError(
+            f"{url} did not answer with JSON ({err}); a proxy or captive "
+            "portal may have answered instead of GitHub"
+        ) from err
 
 
 def _release(repo: str, name: str) -> dict[str, Any]:
@@ -167,14 +198,14 @@ def _release(repo: str, name: str) -> dict[str, Any]:
         PluginError: If there is no such release.
     """
     if name == LATEST:
-        return json.loads(_request(f"{_API}/repos/{repo}/releases/latest"))
+        return _json(f"{_API}/repos/{repo}/releases/latest")
     if name == PRE:
-        releases = json.loads(_request(f"{_API}/repos/{repo}/releases?per_page=20"))
+        releases = _json(f"{_API}/repos/{repo}/releases?per_page=20")
         published = [r for r in releases if not r.get("draft")]
         if not published:
             raise PluginError(f"{repo} has no releases")
         return published[0]
-    return json.loads(_request(f"{_API}/repos/{repo}/releases/tags/{name}"))
+    return _json(f"{_API}/repos/{repo}/releases/tags/{name}")
 
 
 def git_root(path: Path) -> Path:
@@ -266,7 +297,14 @@ def _extract(archive: bytes, domain: str, target: Path) -> None:
     Raises:
         PluginError: If the archive holds no integration.
     """
-    with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
+    try:
+        bundle_file = zipfile.ZipFile(io.BytesIO(archive))
+    except zipfile.BadZipFile as err:
+        raise PluginError(
+            f"the release archive for {domain} is not a zip file ({err}); "
+            "a proxy or captive portal may have answered instead of GitHub"
+        ) from err
+    with bundle_file as bundle:
         root = _integration_root(bundle.namelist(), domain)
         if root is None:
             raise PluginError(f"the release archive holds no {domain} integration")

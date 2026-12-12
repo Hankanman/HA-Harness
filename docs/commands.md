@@ -8,8 +8,11 @@ Every command that acts on one instance takes:
 | `--dir DIR` | | An explicit instance directory, overriding `--name`. |
 
 Errors the harness expects (a missing instance, an unknown plugin or profile,
-a bad profile file) print `error: ...` and exit with status 2; Ctrl-C exits
-with 130.
+a bad profile file, an unreadable snapshot or a failed API call) print
+`error: ...` and exit with status 2; Ctrl-C exits with 130. Names and labels
+must be plain (no `/`, `\` or `..`: use `--dir` for a path), and `--port`,
+`--days` and `--time-zone` are checked before anything is built. An instance
+whose build never finished says so, and `destroy` or `new --force` clears it.
 
 ## `new`
 
@@ -164,15 +167,16 @@ harness snapshot [--name NAME | --dir DIR] [--label LABEL]
 ```
 
 Save the instance as `instances/snapshots/LABEL.tar.zst` (the label defaults
-to the instance's name). A running instance is stopped for the copy and
-started again afterwards, simulating if it was.
+to the instance's name, and must be a plain name). A running instance is
+stopped for the copy and started again afterwards, simulating if it was; if it
+can't be started again, the snapshot is still reported as saved.
 
 ## `snapshots`
 
 List the saved snapshots under `instances/snapshots/`, newest first: label,
 profile, when the house last lived, size, the instance it was taken from and
 the git commit of the project it was taken in (`None` outside a git
-repository).
+repository). An archive that can't be read is named in a warning and left out.
 
 ## `restore`
 
@@ -186,7 +190,7 @@ harness restore SNAPSHOT [--name NAME | --dir DIR] [--force] [--port N]
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--force` | | Replace an existing instance. |
-| `--port N` | the snapshot's | The port to listen on. If it is taken, a free one is picked. |
+| `--port N` | the snapshot's | The port to listen on. If the snapshot's own is taken a free one is picked; one you name that is taken fails before anything is restored. |
 | `--no-catch-up` | | Start from the snapshot exactly as saved, without living the time since. |
 | `--no-start`, `--detach`, `--no-simulate` | | As for `new`. |
 
