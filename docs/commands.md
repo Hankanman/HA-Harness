@@ -75,7 +75,10 @@ harness start [--name NAME | --dir DIR] [--detach] [--no-simulate]
 Start an existing instance and wait until Home Assistant reports `RUNNING`
 and every plugin's integration has finished setting up. It then launches the
 live simulation, if the instance has a house, unless `--no-simulate`. In the
-foreground Ctrl-C stops the instance; `--detach` returns at once.
+foreground Ctrl-C stops the instance; `--detach` returns at once. Interrupting
+it before it is ready (Ctrl-C, SIGTERM, SIGHUP) or an error while it starts
+stops the instance too, since Home Assistant runs in its own session and would
+carry on unseen; Ctrl-C then exits with 130.
 
 ## `stop`
 
@@ -225,9 +228,6 @@ up. If `start` hangs and then reports the instance "stayed in state
 **The login is fixed and public.** Anyone on the same machine can log in to an
 instance. The token `start` prints is a short-lived access token (30 minutes);
 for longer, create a long-lived token in the instance's profile page.
-
-**Ctrl-C while an instance is starting leaves it running.** Ctrl-C only stops it
-once it is up; earlier, use `harness stop`.
 
 **A failed `new` leaves its directory behind.** Remove it with `destroy`, or
 build over it with `new --force`.

@@ -1286,3 +1286,111 @@ class TestRecordedProcesses:
         finally:
             launch.kill()
             launch.wait()
+
+
+class FakeStarting:
+    """An instance for ``start``, failing or interrupted at a chosen step."""
+
+    def __init__(self, *, at: str | None = None, how: str = "interrupt") -> None:
+        self.path = Path("fake-instance")
+        self.base_url = "http://127.0.0.1:1"
+        self.meta: dict = {"token": "t", "profile": None}
+        self.at = at
+        self.how = how
+        self.stopped = 0
+        self.running = False
+
+    def _step(self, name: str) -> None:
+        if self.at != name:
+            return
+        if self.how == "sigterm":
+            os.kill(os.getpid(), signal.SIGTERM)
+        elif self.how == "sighup":
+            os.kill(os.getpid(), signal.SIGHUP)
+        elif self.how == "error":
+            raise RuntimeError("it broke")
+        else:
+            raise KeyboardInterrupt
+
+    def start(self) -> None:
+        self._step("start")
+        self.running = True
+
+    def wait_until_ready(self) -> dict[str, str]:
+        self._step("ready")
+        return {}
+
+    def wait_for_running(self) -> None:
+        self._step("running")
+
+    def is_running(self) -> bool:
+        self._step("follow")
+        return self.running and not self.stopped
+
+    def stop(self) -> None:
+        self.stopped += 1
+
+
+class TestStartingIsInterrupted:
+    """Whatever interrupts the harness while it starts one has to stop it.
+
+    Home Assistant is in its own session, so nothing else would.
+    """
+
+    @pytest.mark.parametrize("at", ["start", "ready", "running"])
+    @pytest.mark.parametrize("how", ["interrupt", "sigterm", "sighup"])
+    def test_an_interrupt_before_ready_stops_it(
+        self, at: str, how: str, capsys
+    ) -> None:
+        instance = FakeStarting(at=at, how=how)
+
+        code = harness_cli.running.start(instance, follow=True)  # type: ignore[arg-type]
+
+        assert code == 130
+        assert instance.stopped == 1
+        assert "stopped" in capsys.readouterr().out
+
+    def test_an_error_before_ready_stops_it_and_is_raised(self) -> None:
+        instance = FakeStarting(at="ready", how="error")
+
+        with pytest.raises(RuntimeError, match="it broke"):
+            harness_cli.running.start(instance, follow=False)  # type: ignore[arg-type]
+        assert instance.stopped == 1
+
+    def test_in_the_foreground_sigterm_stops_it_like_ctrl_c(self) -> None:
+        instance = FakeStarting(at="follow", how="sigterm")
+
+        code = harness_cli.running.start(instance, follow=True)  # type: ignore[arg-type]
+
+        assert code == 0
+        assert instance.stopped == 1
+
+    def test_detached_it_is_left_running_once_ready(self) -> None:
+        instance = FakeStarting()
+
+        assert harness_cli.running.start(instance, follow=False) == 0  # type: ignore[arg-type]
+        assert instance.stopped == 0
+
+    def test_the_handlers_are_put_back(self) -> None:
+        before = (signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGHUP))
+        harness_cli.running.start(FakeStarting(), follow=False)  # type: ignore[arg-type]
+        harness_cli.running.start(FakeStarting(at="start"), follow=False)  # type: ignore[arg-type]
+        assert (
+            signal.getsignal(signal.SIGTERM),
+            signal.getsignal(signal.SIGHUP),
+        ) == before
+
+    def test_ensure_running_stops_one_it_started_if_interrupted(self) -> None:
+        instance = FakeStarting(at="ready", how="sigterm")
+
+        with pytest.raises(KeyboardInterrupt):
+            harness_cli.running.ensure_running(instance)  # type: ignore[arg-type]
+        assert instance.stopped == 1
+
+    def test_ensure_running_leaves_one_that_was_already_running_alone(self) -> None:
+        instance = FakeStarting(at="ready")
+        instance.running = True
+
+        with pytest.raises(KeyboardInterrupt):
+            harness_cli.running.ensure_running(instance)  # type: ignore[arg-type]
+        assert instance.stopped == 0

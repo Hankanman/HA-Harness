@@ -3,7 +3,13 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Generator
+import contextlib
+import signal
+import sys
+import threading
 import time
+from types import FrameType
 
 from .. import plugins, simulate, sources
 from ..instance import DEFAULT_PASSWORD, DEFAULT_USERNAME, Instance
@@ -95,8 +101,44 @@ def build(args: argparse.Namespace, available: dict[str, Plugin]) -> Instance:
     return instance
 
 
+@contextlib.contextmanager
+def _signals_as_ctrl_c() -> Generator[None]:
+    """Let SIGTERM and SIGHUP interrupt like Ctrl-C while the block runs.
+
+    Home Assistant runs in its own session, so none of these reach it: what
+    reaches the harness has to stop it. Only the main thread can take a
+    signal handler.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def interrupt(_signum: int, _frame: FrameType | None) -> None:
+        raise KeyboardInterrupt
+
+    wanted = [signal.SIGTERM, *([signal.SIGHUP] if hasattr(signal, "SIGHUP") else [])]
+    previous = [(number, signal.signal(number, interrupt)) for number in wanted]
+    try:
+        yield
+    finally:
+        for number, handler in previous:
+            _ = signal.signal(number, handler)
+
+
+def _stop_quietly(instance: Instance) -> None:
+    """Stop an instance on the way out of something else failing."""
+    try:
+        instance.stop()
+    except Exception as err:  # noqa: BLE001 - the original failure matters more
+        print(f"could not stop {instance.path}: {err}", file=sys.stderr)
+
+
 def start(instance: Instance, *, follow: bool, simulating: bool = True) -> int:
     """Start an instance and report how to reach it.
+
+    Whatever stops this before the instance is ready (Ctrl-C, SIGTERM,
+    SIGHUP, an error) stops the instance too: Home Assistant is in its own
+    session, so it would otherwise carry on with nobody told.
 
     Args:
         instance: The instance to start.
@@ -108,44 +150,75 @@ def start(instance: Instance, *, follow: bool, simulating: bool = True) -> int:
         Process exit code.
     """
     print(f"\nstarting {instance.path} ...")
-    instance.start()
-    statuses = instance.wait_until_ready()
-    instance.wait_for_running()
-    print(f"{colour('running', GREEN)} {instance.base_url}")
-    print(f"  login         {DEFAULT_USERNAME} / {DEFAULT_PASSWORD}")
-    print(f"  token         {instance.meta['token']}")
-    for name, status in statuses.items():
-        print(f"  {name:13s} {status}")
-    print(f"  log           {instance.path / 'home-assistant.log'}")
-    if simulating and instance.meta["profile"] is not None:
-        pid = instance.start_simulator()
-        print(
-            f"  simulating    pid {pid}, log {instance.simulator_log_path}; "
-            f"{simulate.PAUSE_SWITCH} on pauses it"
-        )
+    ready = False
+    with _signals_as_ctrl_c():
+        try:
+            _ = instance.start()
+            statuses = instance.wait_until_ready()
+            instance.wait_for_running()
+            ready = True
+            print(f"{colour('running', GREEN)} {instance.base_url}")
+            print(f"  login         {DEFAULT_USERNAME} / {DEFAULT_PASSWORD}")
+            print(f"  token         {instance.meta['token']}")
+            for name, status in statuses.items():
+                print(f"  {name:13s} {status}")
+            print(f"  log           {instance.path / 'home-assistant.log'}")
+            if simulating and instance.meta["profile"] is not None:
+                pid = instance.start_simulator()
+                print(
+                    f"  simulating    pid {pid}, log {instance.simulator_log_path}; "
+                    f"{simulate.PAUSE_SWITCH} on pauses it"
+                )
 
-    if not follow:
-        print(f"\nstop it with:  {PROG} stop --dir {instance.path}")
-        return 0
+            if not follow:
+                print(f"\nstop it with:  {PROG} stop --dir {instance.path}")
+                return 0
 
-    print("\nCtrl-C to stop the instance.")
-    try:
-        while instance.is_running():
-            time.sleep(1.0)
-    except KeyboardInterrupt:
-        print("\nstopping ...")
+            print("\nCtrl-C to stop the instance.")
+            while instance.is_running():
+                time.sleep(1.0)
+        except KeyboardInterrupt:
+            print(
+                "\nstopping ..."
+                if ready
+                else "\ninterrupted before it was ready; stopping ..."
+            )
+            _stop_quietly(instance)
+            print("stopped")
+            return 0 if ready else 130
+        except BaseException:
+            _stop_quietly(instance)
+            raise
     instance.stop()
     print("stopped")
     return 0
 
 
+@contextlib.contextmanager
+def _stopped_on_failure(instance: Instance) -> Generator[None]:
+    """Stop an instance this block started if the block doesn't finish."""
+    with _signals_as_ctrl_c():
+        try:
+            yield
+        except BaseException:
+            _stop_quietly(instance)
+            raise
+
+
 def ensure_running(instance: Instance) -> None:
-    """Start an instance if it isn't running, and wait until it is ready."""
-    if not instance.is_running():
+    """Start an instance if it isn't running, and wait until it is ready.
+
+    One this starts is stopped again if the wait is interrupted or fails;
+    one that was already running is left alone.
+    """
+    running = instance.is_running()
+    if not running:
         print(f"starting {instance.path} ...")
-        instance.start()
-    instance.wait_until_ready()
-    instance.wait_for_running()
+    with contextlib.nullcontext() if running else _stopped_on_failure(instance):
+        if not running:
+            _ = instance.start()
+        _ = instance.wait_until_ready()
+        instance.wait_for_running()
 
 
 def after_command(command: str, args: argparse.Namespace, instance: Instance) -> int:
