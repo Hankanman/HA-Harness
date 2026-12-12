@@ -306,6 +306,9 @@ async def replay(
             time_zone=str(instance.meta["time_zone"]),
             seed=seed,
             household_seed=household_seed,
+            # Catching a restored snapshot up carries on from where it
+            # left the helpers.
+            carry_state=since is not None,
             truth=truth,
         )
         if change.knob

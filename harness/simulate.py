@@ -15,7 +15,7 @@ speed the hours no longer match the time of day.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from itertools import pairwise
 import random
@@ -213,6 +213,26 @@ def _household_changes(
     return changes
 
 
+#: How long before a plan's start its sensors are lived, for the state they
+#: carry in: room air relaxes over hours, blinds and appliances over a day.
+WARM_UP = timedelta(hours=24)
+
+
+def _from(
+    start: datetime, changes: list[Change], *, carry: bool = False
+) -> list[Change]:
+    """One sensor's changes from ``start``, the state in force then included.
+
+    The state at ``start`` becomes a change at it, unless ``carry`` leaves
+    the helper as it is.
+    """
+    before = [c for c in changes if c.at < start]
+    after = [c for c in changes if c.at >= start]
+    if before and not carry and not (after and after[0].at == start):
+        after.insert(0, replace(before[-1], at=start))
+    return after
+
+
 def plan(
     profile: Profile,
     *,
@@ -221,6 +241,7 @@ def plan(
     time_zone: str,
     seed: str,
     household_seed: str | None = None,
+    carry_state: bool = False,
     truth: TruthLog | None = None,
 ) -> list[Change]:
     """Every change over the coming hours, in order.
@@ -234,12 +255,23 @@ def plan(
         household_seed: Seed for the household's lives, ``seed`` by
             default; the same across consecutive windows so people carry
             on from one to the next.
+        carry_state: Whether the helpers already hold a lived state (a
+            window after the first, a catch-up, a live run on a built
+            history). Then only the numeric readings are restated at
+            ``start``; a TV that is on, a washer mid-cycle or the lock are
+            left as they are rather than reset.
         truth: Where to record each area's real occupancy over the plan,
             for ``harness score``.
 
     Returns:
-        The changes, oldest first. The first change per sensor sets its
-        state at ``start``, so the plan begins from a consistent house.
+        The changes, oldest first. Unless ``carry_state``, the first
+        change per sensor sets its state at ``start``, so the plan begins
+        from a consistent house.
+
+    The sensors are generated from ``WARM_UP`` before ``start`` and what
+    happened before it dropped, so the room air, the blinds and the
+    appliances are where a day already lived would have left them, not
+    reset to a default at every window.
     """
     end = start + timedelta(hours=hours)
     lives = seed if household_seed is None else household_seed
@@ -248,7 +280,7 @@ def plan(
         days=0,
         time_zone=time_zone,
         seed=seed,
-        start=start,
+        start=start - WARM_UP,
         end=end,
         household_seed=lives,
     )
@@ -263,10 +295,12 @@ def plan(
         generated = histories[area.slug]
         if truth is not None:
             for run in generated.occupied:
-                truth(area.name, run.start, run.end)
+                if (a := max(run.start, start)) < run.end:
+                    truth(area.name, a, run.end)
             for kind, spans in generated.activities.items():
                 for a, b in spans:
-                    truth.activity(area.name, kind, a, b)
+                    if (a := max(a, start)) < b:
+                        truth.activity(area.name, kind, a, b)
         # With a household the log follows people instead: rooms change
         # hands every few minutes, and who left the house says more.
         if profile.household is None:
@@ -278,7 +312,7 @@ def plan(
             changes.extend(
                 Change(run.end, "", "", area.name, occupancy=False)
                 for run in generated.occupied
-                if run.end < generated.end
+                if start < run.end < generated.end
             )
         by_entity = {sensor.entity_id: sensor for sensor in generated.sensors}
         for channel, count in area.channels.items():
@@ -293,13 +327,18 @@ def plan(
                     online = f"input_boolean.{online_knob(area, channel, index)}"
                     changes.append(Change(start, online, "on", area.name))
                     for a, b in sensor.offline:
-                        changes.append(Change(a, online, "off", area.name))
+                        if b <= start:
+                            continue
+                        changes.append(Change(max(a, start), online, "off", area.name))
                         if b < end:
                             changes.append(Change(b, online, "on", area.name))
                 if spec.is_numeric:
-                    changes.extend(
-                        Change(at, knob, str(value), area.name)
-                        for at, value in sensor.samples
+                    changes += _from(
+                        start,
+                        [
+                            Change(at, knob, str(value), area.name)
+                            for at, value in sensor.samples
+                        ],
                     )
                 elif spec.model == MODEL_BUTTON:
                     # A button is pressed, not held: one press per press.
@@ -309,11 +348,17 @@ def plan(
                         if run.active and run.start > start
                     )
                 else:
-                    changes.extend(
-                        Change(run.start, knob, state, area.name)
-                        for run, state in zip(
-                            sensor.runs, history.run_states(spec, sensor), strict=True
-                        )
+                    changes += _from(
+                        start,
+                        [
+                            Change(run.start, knob, state, area.name)
+                            for run, state in zip(
+                                sensor.runs,
+                                history.run_states(spec, sensor),
+                                strict=True,
+                            )
+                        ],
+                        carry=carry_state,
                     )
     changes.sort(key=lambda change: change.at)
     return changes
@@ -343,9 +388,13 @@ def _windows(
     time_zone: str,
     seed: str,
     household_seed: str | None = None,
+    carry_state: bool = False,
     truth: TruthLog | None = None,
 ) -> Iterator[Change]:
-    """The plan, a window at a time, for ``hours`` or without end."""
+    """The plan, a window at a time, for ``hours`` or without end.
+
+    Every window after the first carries the state the one before left.
+    """
     lives = seed if household_seed is None else household_seed
     window = 0
     while hours is None or window * WINDOW_HOURS < hours:
@@ -360,6 +409,7 @@ def _windows(
             # One household for the whole run: tomorrow's window continues
             # today's people rather than inventing new ones.
             household_seed=lives,
+            carry_state=carry_state or window > 0,
             truth=truth,
         )
         window += 1
@@ -461,6 +511,9 @@ def run(
             time_zone=str(instance.meta["time_zone"]),
             seed=seed,
             household_seed=household_seed,
+            # A built history leaves the helpers mid-life: carry on from
+            # them rather than resetting the house at the first window.
+            carry_state=int(instance.meta.get("days") or 0) > 0,
             truth=truth,
         ):
             due = (change.at - start).total_seconds() / speed

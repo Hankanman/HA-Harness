@@ -1002,7 +1002,8 @@ class TestSimulate:
             instance,
             hours=1,
             speed=1,
-            seed="f",
+            # A seed whose first sensor is written again within the hour.
+            seed="a",
             log=lambda _line: None,
             sleep=clock.sleep,
             clock=clock,

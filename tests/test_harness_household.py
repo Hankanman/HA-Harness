@@ -40,7 +40,7 @@ from harness.plugins.aod import (
 )
 from harness.profiles import CHANNELS, AreaSpec, Profile, area_entities, get_profile
 from harness.spans import complement, intersect
-from harness.timeline import wall_time
+from harness.timeline import blind_moves, wall_time
 
 TZ_NAME = "Europe/London"
 TZ = ZoneInfo(TZ_NAME)
@@ -714,7 +714,20 @@ class TestRealHomeEdges:
         )
         online = "input_boolean.mock_kitchen_motion_2_online"
         offs = [c for c in changes if c.knob == online and c.state == "off"]
-        assert len(offs) == len(sensor.offline)
+        # The plan lives the sensors from a day before its start, so it
+        # agrees with that history, from the start on.
+        lived = history.generate(
+            get_profile("showcase"),
+            days=0,
+            time_zone=TZ_NAME,
+            seed="faults",
+            start=start - simulate.WARM_UP,
+            end=start + timedelta(hours=240),
+        )
+        (planned,) = [
+            s for s in lived["kitchen"].sensors if s.entity_id.endswith("motion_2")
+        ]
+        assert len(offs) == len([span for span in planned.offline if span[1] > start])
 
     def test_a_stuck_sensor_holds_on_for_hours(self, showcase) -> None:
         sensor = next(
@@ -1102,3 +1115,111 @@ class TestClockChanges:
             assert wall_time(night, hour, TZ) == changed
         assert wall_time(night, 2.0, TZ) == changed
         assert wall_time(night, 2.5, TZ) == changed + timedelta(minutes=30)
+
+
+class TestWindowsJoin:
+    """The seam between two live windows: state carries over, not resets."""
+
+    START = TERM_MONDAY.astimezone(UTC) + timedelta(hours=9, minutes=30)
+
+    def _two_windows(self):
+        profile = get_profile("house")
+        first = simulate.plan(
+            profile,
+            start=self.START,
+            hours=24,
+            time_zone=TZ_NAME,
+            seed="x:0",
+            household_seed="x",
+        )
+        seam = self.START + timedelta(hours=24)
+        second = simulate.plan(
+            profile,
+            start=seam,
+            hours=24,
+            time_zone=TZ_NAME,
+            seed="x:1",
+            household_seed="x",
+            carry_state=True,
+        )
+        return profile, first, second, seam
+
+    def test_the_room_air_carries_across_the_seam(self) -> None:
+        _, first, second, seam = self._two_windows()
+        checked = 0
+        for knob in {c.knob for c in second if "temperature" in c.knob}:
+            before = [c for c in first if c.knob == knob and c.at <= seam]
+            after = [c for c in second if c.knob == knob and c.at >= seam]
+            assert before
+            assert after
+            # A fresh window used to restart a degree below the setpoint:
+            # 14.0 to 17.5 in a bedroom. Now it picks up where it was.
+            assert abs(float(before[-1].state) - float(after[0].state)) < 1.5, knob
+            checked += 1
+        assert checked
+
+    def test_a_carried_window_does_not_reset_the_devices(self) -> None:
+        _, _, second, seam = self._two_windows()
+        restated = {
+            c.knob
+            for c in second
+            if c.at == seam
+            and c.knob
+            and not any(w in c.knob for w in ("temperature", "humidity", "co2"))
+            and "mock_person" not in c.knob
+            and "household" not in c.knob
+        }
+        assert not any(
+            "cover" in k or "lock" in k or "media" in k or "appliance" in k
+            for k in restated
+        ), restated
+
+    def test_a_fresh_first_window_still_sets_every_sensor(self) -> None:
+        profile = get_profile("house")
+        fresh = simulate.plan(
+            profile,
+            start=self.START,
+            hours=6,
+            time_zone=TZ_NAME,
+            seed="y",
+            household_seed="y",
+        )
+        at_start = {c.knob for c in fresh if c.at == self.START}
+        assert any("cover" in k for k in at_start)
+        assert any("temperature" in k for k in at_start)
+
+    def test_bedroom_blinds_start_by_the_rooms_rule(self) -> None:
+        # Asked at 03:00, a bedroom's blinds were closed the evening before,
+        # not open as the daytime default guessed.
+        night = datetime(2026, 6, 10, 3, 0, tzinfo=TZ).astimezone(UTC)
+        evening = datetime(2026, 6, 9, 21, 0, tzinfo=TZ).astimezone(UTC)
+        people = {
+            "a": [
+                Segment(
+                    evening - timedelta(hours=3),
+                    night + timedelta(hours=8),
+                    "bedroom",
+                    False,
+                    "",
+                )
+            ]
+        }
+        is_open, _ = blind_moves(
+            people,
+            "bedroom",
+            bedroom=True,
+            start=night,
+            end=night + timedelta(hours=6),
+            tz=TZ,
+        )
+        assert is_open is False
+        midday = datetime(2026, 6, 9, 13, 0, tzinfo=TZ).astimezone(UTC)
+        is_open, _ = blind_moves(
+            {"a": []},
+            "bedroom",
+            bedroom=True,
+            start=midday,
+            end=midday + timedelta(hours=1),
+            tz=TZ,
+        )
+        assert is_open is True

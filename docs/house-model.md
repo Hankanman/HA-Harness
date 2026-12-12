@@ -12,11 +12,14 @@ clock or the order things happen to be computed in, so two builds with the same
 
 The live simulation and a snapshot's catch-up live the same household as the
 build's backfill (the instance's seed), so the people's plans carry on across
-the joins. The joins are not yet fully seamless, though: each day the live
-simulation plans starts the room air and the stateful sensors (blinds, the
-lock, a running appliance) from scratch, so a bedroom's temperature or a blind
-can jump at that moment. Judge an integration on whole days, not on the minutes
-around a join.
+the joins. Each window of the live simulation is lived from a day before it
+starts, so the room air, the blinds and the appliances begin where that day left
+them, and a window after the first (or on a built history) restates only the
+numeric readings: a playing TV, a washer mid-cycle or the lock are left as they
+are rather than reset. What is not shared between windows is the sensors' own
+randomness, so a reading can still step by a few tenths of a degree, or a
+device can change a few minutes sooner or later than it would have, where one
+window ends and the next begins.
 
 The nights the clocks change are handled in the instance's own zone: when they
 go forward, the hour that doesn't exist has no length in anyone's day, and
