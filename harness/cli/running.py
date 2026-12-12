@@ -7,7 +7,7 @@ import time
 
 from .. import plugins, simulate, sources
 from ..instance import DEFAULT_PASSWORD, DEFAULT_USERNAME, Instance
-from ..plugins import Plugin
+from ..plugins import Plugin, PluginError
 from .arguments import NONE, instance_path, project
 from .output import GREEN, PROG, colour
 
@@ -23,7 +23,12 @@ def chosen_integrations(
     specs = args.integrations
     if specs is None:
         specs = plugins.default_integrations(project())
-    if specs == [NONE]:
+    if NONE in specs:
+        if len(specs) > 1:
+            raise PluginError(
+                f"--with {NONE} stands alone (a bare house, nothing installed); "
+                f"drop it or the other --with values ({', '.join(specs)})"
+            )
         return []
     chosen: list[tuple[Plugin, sources.Source]] = []
     for spec in specs:

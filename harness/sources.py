@@ -203,7 +203,7 @@ def resolve(plugin: Plugin, text: str | None, project: Path) -> Source:
     Args:
         plugin: The plugin being installed.
         text: ``local``, ``latest``, ``pre``, a tag, ``ref:<git ref>``, a
-            directory, or ``None``.
+            directory (starting ``/``, ``.`` or ``~``), or ``None``.
         project: The directory the harness runs in.
 
     Returns:
@@ -227,7 +227,8 @@ def resolve(plugin: Plugin, text: str | None, project: Path) -> Source:
         if checkout is None:
             raise PluginError(f"@{text} needs a checkout of {plugin.name}")
         return Source(REF, text.removeprefix("ref:"), str(git_root(checkout)))
-    if "/" in text or text.startswith((".", "~")):
+    # A path starts like one; a tag such as ``v1/x`` is not one.
+    if text.startswith(("/", ".", "~")):
         path = Path(text).expanduser().resolve()
         if not (path / "manifest.json").is_file():
             raise PluginError(f"{path}: no manifest.json, so not an integration")

@@ -476,8 +476,13 @@ def split_spec(spec: str) -> tuple[str, str | None]:
 
 
 def is_path_spec(spec: str) -> bool:
-    """Whether a ``--with`` value is a directory rather than a plugin name."""
-    return "/" in spec or spec.startswith(".")
+    """Whether a ``--with`` value is a directory rather than a plugin name.
+
+    Only the part before any ``@`` counts: ``aod@ref:feature/x`` and
+    ``aod@/home/me/code`` name a plugin, a source after it may hold slashes.
+    """
+    name = split_spec(spec)[0]
+    return "/" in name or name.startswith((".", "~"))
 
 
 def resolve(spec: str, plugins: Mapping[str, Plugin]) -> tuple[Plugin, str | None]:
@@ -501,6 +506,10 @@ def resolve(spec: str, plugins: Mapping[str, Plugin]) -> tuple[Plugin, str | Non
         return LocalIntegration(path), "local"
     name, source = split_spec(spec)
     if name not in plugins:
+        # A directory in the current one, named without a leading ``./``.
+        bare = Path(spec).expanduser()
+        if source is None and (bare / "manifest.json").is_file():
+            return LocalIntegration(bare), "local"
         known = ", ".join(sorted(plugins)) or "none"
         raise PluginError(
             f"no plugin {name!r} (available: {known}); pass a path to link any "

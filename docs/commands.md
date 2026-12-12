@@ -52,10 +52,10 @@ is.
 | `<plugin>@latest` | Its newest release, pinned to the tag. |
 | `<plugin>@pre` | Its newest release of any kind, pre-releases included. |
 | `<plugin>@<tag>` | That release. |
-| `<plugin>@ref:<git ref>` | A branch, tag or commit of the checkout, extracted. In 2026.12.0 a ref containing `/` (`feature/x`) is mistaken for a path and refused. |
-| `<plugin>@<path>` | Meant to link that directory, but in 2026.12.0 any value containing `/` is taken for a bare integration path, so this fails with "no manifest.json". Run from the checkout and use `@local` instead. |
-| `path/to/custom_components/<domain>` | Any integration, linked as it is. A value is a path when it contains `/` or starts with `.`, and it must hold a `manifest.json`. The harness doesn't configure it: add it in the UI. It gets no house unless `--profile` asks for one. |
-| `none` | Nothing, even if `pyproject.toml` lists defaults. |
+| `<plugin>@ref:<git ref>` | A branch, tag or commit of the checkout, extracted. A ref may contain `/` (`feature/x`). |
+| `<plugin>@<path>` | That directory, linked, as `@local` links the checkout. A path starts with `/`, `.` or `~`; anything else after the `@` is a release tag, even with a `/` in it. |
+| `path/to/custom_components/<domain>` | Any integration, linked as it is. A value is a path when what comes before any `@` contains `/` or starts with `.` or `~` (a plain directory name works when no plugin has it), and it must hold a `manifest.json`. The harness doesn't configure it: add it in the UI. It gets no house unless `--profile` asks for one. |
+| `none` | Nothing, even if `pyproject.toml` lists defaults. It stands alone: with another `--with` the build is refused. |
 
 `harness plugins` lists the plugins the current directory can use. Releases
 come from the GitHub API: set `GITHUB_TOKEN` to lift its hourly limit for
