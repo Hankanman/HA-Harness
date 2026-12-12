@@ -71,7 +71,8 @@ class Simulated(Record):
         pid = self.meta.get("simulator_pid")
         if pid:
             with contextlib.suppress(OSError, ValueError):
-                os.kill(int(pid), signal.SIGTERM)
+                # simulate.run handles Ctrl-C and closes the undriven truth window.
+                os.kill(int(pid), signal.SIGINT)
                 deadline = time.monotonic() + timeout
                 while time.monotonic() < deadline and alive(int(pid)):
                     time.sleep(0.2)

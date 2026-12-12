@@ -18,6 +18,7 @@ from datetime import UTC, datetime, timedelta
 import io
 import json
 from pathlib import Path
+import signal
 import sqlite3
 import subprocess
 import tarfile
@@ -983,6 +984,35 @@ class TestSimulate:
         assert gaps[0][0] == window[0]
         assert gaps[0][1] < window[1]
         assert client.calls
+
+    def test_stopping_the_companion_closes_the_planned_window(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        made = bare(tmp_path / "inst", port=8125)
+        made.meta["simulator_pid"] = 4242
+        kill = Mock()
+        monkeypatch.setattr("harness.instance.simulator.os.kill", kill)
+        monkeypatch.setattr("harness.instance.simulator.alive", lambda _pid: False)
+        made.stop_simulator()
+        kill.assert_called_once_with(4242, signal.SIGINT)
+
+        instance = self._minimal()
+        instance.path = tmp_path
+        instance.client.return_value = FakeClient()
+        monkeypatch.setattr(simulate.dt_util, "utcnow", lambda: FIXED_END)
+
+        def interrupt(_seconds: float) -> None:
+            raise KeyboardInterrupt
+
+        simulate.run(instance, hours=None, speed=1, seed="stop", sleep=interrupt)
+        records = [
+            json.loads(line)
+            for line in (tmp_path / score.TRUTH_FILE).read_text().splitlines()
+        ]
+        window = next(record["window"] for record in records if "window" in record)
+        gap = records[-1]["gap"]
+        assert gap[0] == window[0]
+        assert gap[1] >= window[1]
 
     def test_a_second_replay_beside_the_companion_is_refused(
         self, tmp_path, monkeypatch: pytest.MonkeyPatch

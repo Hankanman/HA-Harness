@@ -137,7 +137,5 @@ and skips record types it doesn't know. A sensor's own on-spans are not in the
 truth; they are in the recorder. A grader of your own works out "sensor off
 while occupied" and "sensor on while empty" from the two.
 
-In 2026.12.0, `harness stop` ends the live simulation without writing its
-closing gap, so the truth goes on claiming the simulation's planned day after
-the stop, and a later start plans over it. Score a simulating instance while
-it is still running.
+When `harness stop` interrupts the companion, it writes a closing gap for the
+rest of its plan. A crash or forced kill can still leave that gap unwritten.
