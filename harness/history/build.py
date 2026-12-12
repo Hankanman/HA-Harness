@@ -102,7 +102,27 @@ def _samples(
     rng: random.Random,
     head_count: Callable[[datetime], tuple[int, int]],
 ) -> list[tuple[datetime, float]]:
-    """A numeric sensor's readings."""
+    """A numeric sensor's readings, none outside what its helper accepts.
+
+    Noise is added after a model's own limits, so each reading is held to the
+    helper's range last: ``input_number.set_value`` rejects one outside it,
+    which would end a backfill part-way.
+    """
+    model = spec.numeric
+    assert model is not None
+    low, high, _ = model.bounds()
+    return [
+        (at, min(high, max(low, value)))
+        for at, value in _drawn_samples(spec, history, rng, head_count)
+    ]
+
+
+def _drawn_samples(
+    spec: ChannelSpec,
+    history: AreaHistory,
+    rng: random.Random,
+    head_count: Callable[[datetime], tuple[int, int]],
+) -> list[tuple[datetime, float]]:
     model = spec.numeric
     assert model is not None
     if history.residents is not None and spec.model in environment.MODELS:

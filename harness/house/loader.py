@@ -167,6 +167,21 @@ def _number(value: Any, where: str, *, minimum: float = 0.0) -> float:
     return float(value)
 
 
+def _damp(value: Any, where: str) -> float:
+    # Humidity sits at 50 plus this: keep it where a room can really be, with
+    # a shower's steam above it.
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not -40.0 <= value <= 40.0
+    ):
+        raise ProfileError(
+            f"{where}: percentage points above a dry room's humidity, "
+            f"from -40 to 40 (got {value!r})"
+        )
+    return float(value)
+
+
 def _weight(value: Any, where: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
         raise ProfileError(f"{where}: a weight of 0 or more (got {value!r})")
@@ -274,7 +289,7 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
         floor=floor,
         volume_m3=_number(spec.get("volume", 40.0), f"{where}.volume"),
         appliances=tuple(appliances),
-        damp=float(spec.get("damp", 0.0)),
+        damp=_damp(spec.get("damp", 0.0), f"{where}.damp"),
         devices=devices,
         faults=tuple(faults),
         wifi_covers=tuple(str(c) for c in spec.get("wifi_covers", ())),

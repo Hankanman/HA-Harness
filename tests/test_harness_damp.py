@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from statistics import mean, median
@@ -12,7 +13,7 @@ from test_harness_score import _recorder
 
 from harness import history, score, simulate, washing
 from harness.history import environment
-from harness.profiles import PROFILES
+from harness.profiles import CHANNELS, PROFILES, get_profile
 
 START = datetime(2026, 3, 2, tzinfo=UTC)
 T0 = datetime(2026, 11, 9, 8, 0, tzinfo=UTC)
@@ -230,3 +231,45 @@ class TestInstance:
             washing.score_instance(
                 tmp_path, [("bathroom", "Bathroom")], lambda slug: slug
             )
+
+
+class TestReadingsStayInRange:
+    """No generated reading is outside its helper's range.
+
+    ``input_number.set_value`` refuses one, which ends a backfill part-way.
+    """
+
+    def test_a_very_damp_room_stays_at_or_below_a_hundred(self) -> None:
+        room = generate(START, "family-damp-bathroom", days=7)["bathroom"]
+        sensor = next(s for s in room.sensors if s.channel == "humidity")
+        spec = CHANNELS["humidity"].numeric
+        assert spec is not None
+        low, high, _ = spec.bounds()
+        assert all(low <= v <= high for _, v in sensor.samples)
+
+    def test_every_numeric_reading_is_in_its_helpers_range(self) -> None:
+        # A loft of six cubic metres breathes its CO2 past 5000 ppm; a
+        # cramped, damp bathroom pushes humidity past 100 before the noise.
+        cramped = replace(
+            get_profile("family"),
+            areas=tuple(
+                replace(area, volume_m3=6.0, damp=40.0)
+                if area.slug in {"bathroom", "loft_room", "bedroom"}
+                else area
+                for area in get_profile("family").areas
+            ),
+        )
+        histories = history.generate(
+            cramped, days=7, time_zone="UTC", seed=3, end=START + timedelta(days=7)
+        )
+        checked = 0
+        for area in histories.values():
+            for sensor in area.sensors:
+                spec = CHANNELS[sensor.channel].numeric
+                if spec is None:
+                    continue
+                low, high, _ = spec.bounds()
+                for at, value in sensor.samples:
+                    assert low <= value <= high, (sensor.entity_id, at, value)
+                    checked += 1
+        assert checked
