@@ -103,6 +103,26 @@ class NumericModel:
         scale = 2.0 * (1.0 - 0.5**people)
         return self.empty_mean + (self.occupied_mean - self.empty_mean) * scale
 
+    def bounds(self) -> tuple[float, float, float]:
+        """The range a helper holding these readings accepts, and its step.
+
+        A crowded room shifts readings up to twice one person's shift
+        (``mean``), so unless ``minimum`` and ``maximum`` say otherwise the
+        range reaches that far, and six standard deviations beyond it.
+
+        Returns:
+            ``(minimum, maximum, step)``.
+        """
+        crowded = self.empty_mean + 2 * (self.occupied_mean - self.empty_mean)
+        low = min(self.empty_mean, crowded) - 6 * self.sd
+        high = max(self.empty_mean, crowded) + 6 * self.sd
+        if self.minimum is not None:
+            low = self.minimum
+        if self.maximum is not None:
+            high = self.maximum
+        step = 1.0 if self.decimals == 0 else 10.0**-self.decimals
+        return (round(low, self.decimals), round(high, self.decimals), step)
+
 
 @dataclass(frozen=True, slots=True)
 class ChannelSpec:

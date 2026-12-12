@@ -113,7 +113,7 @@ letters, digits and `_`.
 | `adjacent` | `[]` | Neighbouring rooms, for integrations that use adjacency. |
 | `entrance` | `false` | The front door is here. At most one room. |
 | `appliances` | `[]` | What its `appliance` sensors are, in order: `dishwasher`, `dryer`, `hob`, `kettle`, `lamp`, `oven`, `screen`, `washer`. |
-| `damp` | `0` | Percentage points the room's humidity sits above a dry room's all day: a bathroom that stays humid. |
+| `damp` | `0` | Percentage points the room's humidity sits above a dry room's all day: a bathroom that stays humid. From -40 to 40; readings are held to the helper's 0-100 range. |
 | `devices` | each sensor its own device | Groups of sensors that are one device: `[[motion:1, mmwave:1]]` for a multisensor. |
 | `faults` | `[]` | Misbehaving sensors: `{sensor: motion, index: 2, kind: dropouts}`. See [Faults](house-model.md#faults). |
 | `wifi_covers` | | Rooms a `wifi_clients` access point here can see. |

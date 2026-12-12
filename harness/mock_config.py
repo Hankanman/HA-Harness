@@ -209,17 +209,7 @@ def _numeric_bounds(spec: ChannelSpec) -> tuple[float, float, float]:
     model = spec.numeric
     if model is None:
         raise ValueError("channel is not numeric")
-    # A crowded room shifts readings up to twice one person's shift
-    # (NumericModel.mean), so the slider has to reach that far.
-    crowded = model.empty_mean + 2 * (model.occupied_mean - model.empty_mean)
-    low = min(model.empty_mean, crowded) - 6 * model.sd
-    high = max(model.empty_mean, crowded) + 6 * model.sd
-    if model.minimum is not None:
-        low = model.minimum
-    if model.maximum is not None:
-        high = model.maximum
-    step = 1.0 if model.decimals == 0 else 10.0**-model.decimals
-    return (round(low, model.decimals), round(high, model.decimals), step)
+    return model.bounds()
 
 
 def _helpers(profile: Profile) -> dict[str, Any]:

@@ -93,6 +93,14 @@ def test_the_same_day_is_planned_the_same_way() -> None:
         ({'- wake: "07:00 ±10m"': '- wek: "07:00"'}, "unknown key 'wek'"),
         ({"name: small": "name: Small House"}, "lower-case"),
         ({"description: One person in one room": ""}, "needs description"),
+        (
+            {"purpose: sleeping": "purpose: sleeping\n    damp: 48"},
+            r"rooms.den.damp: percentage points .* from -40 to 40 \(got 48\)",
+        ),
+        (
+            {"purpose: sleeping": "purpose: sleeping\n    damp: wet"},
+            "rooms.den.damp: percentage points",
+        ),
     ],
 )
 def test_mistakes_are_reported_where_they_are(
@@ -102,6 +110,13 @@ def test_mistakes_are_reported_where_they_are(
         ProfileError, match=message.replace("[", r"\[").replace("]", r"\]")
     ):
         load_text(_small(**changes), "mine.yaml")
+
+
+def test_a_damp_room_within_range_loads() -> None:
+    profile = load_text(
+        _small(**{"purpose: sleeping": "purpose: sleeping\n    damp: 35"})
+    )
+    assert profile.area("den").damp == 35.0
 
 
 def test_errors_name_the_file() -> None:
