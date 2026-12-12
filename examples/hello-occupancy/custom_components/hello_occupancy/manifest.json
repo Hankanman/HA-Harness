@@ -1,0 +1,11 @@
+{
+  "domain": "hello_occupancy",
+  "name": "Hello Occupancy",
+  "version": "0.1.0",
+  "documentation": "https://github.com/Hankanman/HA-Harness/tree/main/examples/hello-occupancy",
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": [],
+  "requirements": [],
+  "iot_class": "calculated"
+}

@@ -111,7 +111,10 @@ def _use_instance_code(config_dir: Path) -> None:
 
     instance_code = str((config_dir / "custom_components").absolute())
     if instance_code not in custom_components.__path__:
-        custom_components.__path__.insert(0, instance_code)
+        # Assigned, not inserted into: a checkout whose ``custom_components``
+        # has no ``__init__.py`` is a namespace package, and its path is a
+        # read-only view with no ``insert``.
+        custom_components.__path__ = [instance_code, *custom_components.__path__]
     for name in [m for m in sys.modules if m.startswith("custom_components.")]:
         del sys.modules[name]
 
