@@ -253,6 +253,7 @@ async def replay(
     *,
     days: float,
     seed: str,
+    household_seed: str | None = None,
     log: Callable[[str], None] = print,
     since: datetime | None = None,
     until: datetime | None = None,
@@ -263,6 +264,9 @@ async def replay(
         config_dir: The instance directory, not running.
         days: How far back to begin, unless ``since`` is given.
         seed: Seed for the routine's plan.
+        household_seed: Seed for the household's lives, ``seed`` by default.
+            A catch-up passes the build's, so the people are the ones the
+            backfill lived.
         log: Where progress lines go.
         since: Begin here instead: where a restored snapshot's house last
             lived, so only the gap since is filled.
@@ -301,6 +305,7 @@ async def replay(
             hours=hours,
             time_zone=str(instance.meta["time_zone"]),
             seed=seed,
+            household_seed=household_seed,
             truth=truth,
         )
         if change.knob
@@ -376,6 +381,7 @@ def run(
     *,
     days: float,
     seed: str,
+    household_seed: str | None = None,
     since: datetime | None = None,
     until: datetime | None = None,
 ) -> None:
@@ -418,6 +424,11 @@ def run(
                     str(days),
                     "--seed",
                     seed,
+                    *(
+                        ["--household-seed", household_seed]
+                        if household_seed is not None
+                        else []
+                    ),
                     *(["--since", since.isoformat()] if since is not None else []),
                     *(["--until", until.isoformat()] if until is not None else []),
                 ],
@@ -490,6 +501,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("days", type=float)
     parser.add_argument("--seed", default="backfill")
     parser.add_argument(
+        "--household-seed",
+        default=None,
+        help="seed for the household's lives, --seed by default",
+    )
+    parser.add_argument(
         "--since",
         type=aware_time,
         default=None,
@@ -512,6 +528,7 @@ def main(argv: list[str] | None = None) -> int:
             args.config_dir,
             days=args.days,
             seed=args.seed,
+            household_seed=args.household_seed,
             log=log,
             since=args.since,
             until=args.until,

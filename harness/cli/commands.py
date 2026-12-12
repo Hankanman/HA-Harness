@@ -130,7 +130,14 @@ def cmd_restore(args: argparse.Namespace) -> int:
         gap = datetime.now(UTC) - until
         if gap > timedelta(minutes=1):
             print(f"  catching up   {gap} since it last lived")
-            backfill.run(path, days=0, seed=datetime.now(UTC).isoformat(), since=until)
+            backfill.run(
+                path,
+                days=0,
+                seed=datetime.now(UTC).isoformat(),
+                # The people are the ones the build lived, not new ones.
+                household_seed=str(instance.meta.get("seed", "")) or None,
+                since=until,
+            )
     if args.no_start:
         print(f"\nstart it with: {PROG} start --dir {path}")
         return 0

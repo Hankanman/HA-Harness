@@ -10,13 +10,13 @@ Every decision is a function of the seed and the date alone, never of the
 clock or the order things happen to be computed in, so two builds with the same
 `--seed` and `--until` live identical histories.
 
-In 2026.12.0 the joins between the phases of an instance's life are not yet
-seamless. The live simulation and a snapshot's catch-up each draw the household
-from a fresh seed rather than the build's, so the people's plans change where
-the backfill ends; and each day the live simulation plans starts the room air
-and the stateful sensors (blinds, the lock, a running appliance) from scratch,
-so a bedroom's temperature or a blind can jump at that moment. Judge an
-integration on whole days, not on the minutes around a join. For some seeds the
+The live simulation and a snapshot's catch-up live the same household as the
+build's backfill (the instance's seed), so the people's plans carry on across
+the joins. The joins are not yet fully seamless, though: each day the live
+simulation plans starts the room air and the stateful sensors (blinds, the
+lock, a running appliance) from scratch, so a bedroom's temperature or a blind
+can jump at that moment. Judge an integration on whole days, not on the minutes
+around a join. For some seeds the
 night the clocks go forward also has people's plans overlapping by up to an
 hour between 01:00 and 03:00 (the default seed, 1234, does in 2025).
 

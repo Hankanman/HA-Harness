@@ -339,9 +339,11 @@ def _windows(
     hours: float | None,
     time_zone: str,
     seed: str,
+    household_seed: str | None = None,
     truth: TruthLog | None = None,
 ) -> Iterator[Change]:
     """The plan, a window at a time, for ``hours`` or without end."""
+    lives = seed if household_seed is None else household_seed
     window = 0
     while hours is None or window * WINDOW_HOURS < hours:
         offset = window * WINDOW_HOURS
@@ -354,7 +356,7 @@ def _windows(
             seed=f"{seed}:{window}",
             # One household for the whole run: tomorrow's window continues
             # today's people rather than inventing new ones.
-            household_seed=seed,
+            household_seed=lives,
             truth=truth,
         )
         window += 1
@@ -384,6 +386,7 @@ def run(
     hours: float | None,
     speed: float,
     seed: str | None = None,
+    household_seed: str | None = None,
     log: Callable[[str], None] = print,
     client: Client | None = None,
     sleep: Callable[[float], None] = time.sleep,
@@ -396,7 +399,10 @@ def run(
         hours: How many simulated hours to run for; ``None`` runs until
             stopped (the companion ``start`` launches).
         speed: How many simulated seconds pass per real second.
-        seed: Random seed, a fresh one per run when omitted.
+        seed: Random seed for the sensors, a fresh one per run when omitted.
+        household_seed: Seed for the household's lives. By default the
+            instance's own seed, the one its history was built with, so the
+            people carry on from where the backfill left them.
         log: Where progress lines go.
         client: An authenticated client, the instance's own by default.
         sleep: How to wait (tests pass a fake).
@@ -415,6 +421,8 @@ def run(
     tz = ZoneInfo(str(instance.meta["time_zone"]))
     start = dt_util.utcnow()
     seed = seed or start.isoformat()
+    if household_seed is None:
+        household_seed = str(instance.meta.get("seed", seed))
     span = "until stopped" if hours is None else f"{hours:g} h"
     log(
         f"simulating {span} at {speed:g}x across {len(instance.profile.areas)} "
@@ -436,6 +444,7 @@ def run(
             hours=hours,
             time_zone=str(instance.meta["time_zone"]),
             seed=seed,
+            household_seed=household_seed,
             truth=truth,
         ):
             due = (change.at - start).total_seconds() / speed
