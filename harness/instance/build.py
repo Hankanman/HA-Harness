@@ -90,6 +90,7 @@ def write_configuration(
             frontend=frontend,
             port=port,
             history_days=base.days,
+            history_until=base.until,
             domains=[item["domain"] for item in setup.installed.values()],
             sections=setup.sections,
         ),

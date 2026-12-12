@@ -416,6 +416,31 @@ class TestBackfill:
         short = mock_config.build(profile, time_zone="UTC", frontend=False, port=1)
         assert short["recorder"]["purge_keep_days"] == 30
 
+    def test_recorder_keeps_a_history_that_ends_in_the_past(
+        self, profile: Profile
+    ) -> None:
+        # Home Assistant counts from the real date, so a build whose history
+        # ended N days ago has to be kept N days longer. These used to lose
+        # 13 of 50 days, and everything for an --until older than 30 days.
+        def keep(days: int, ago: int | None) -> int:
+            until = None if ago is None else datetime.now(UTC) - timedelta(days=ago)
+            config = mock_config.build(
+                profile,
+                time_zone="UTC",
+                frontend=False,
+                port=1,
+                history_days=days,
+                history_until=until,
+            )
+            return config["recorder"]["purge_keep_days"]
+
+        assert keep(30, 20) >= 30 + 20 + 7 - 1
+        assert keep(30, 20) <= 30 + 20 + 7 + 1
+        assert keep(14, 90) >= 14 + 90 + 7 - 1
+        # Nothing to add for a history that ends now or ahead of it.
+        assert keep(60, None) == 67
+        assert keep(14, -3) == 30
+
     def test_next_stop_skips_fast_housekeeping_intervals(self) -> None:
         # Stand-ins named like Home Assistant's interval tracker and the
         # asyncio pieces next_stop reads.
