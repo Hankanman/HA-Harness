@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from .. import history, mock_config, plugins, sources, storage
+from .. import history, mock_config, plugins, sections, sources, storage
 from ..plugins import BuildContext, LocalIntegration, Plugin, PluginError
 from ..sources import Source
 from .base import InstanceError
@@ -41,6 +41,14 @@ def parts_for(
     return plugins.parts(wanted), [(p, s) for p, s in integrations if not p.part]
 
 
+def _add_sections(setup: Setup, config: dict[str, Any], who: str) -> None:
+    """Merge one plugin's sections into the rest, refusing a clash."""
+    try:
+        sections.merge(setup.sections, config, who=who)
+    except sections.SectionError as err:
+        raise InstanceError(str(err)) from err
+
+
 def configure(
     base: BuildContext, builtins: Sequence[Plugin], integrations: Integrations
 ) -> Setup:
@@ -53,7 +61,7 @@ def configure(
     for builtin in builtins:
         configured = builtin.configure(base)
         setup.entries.extend(configured.entries)
-        setup.sections.update(configured.config)
+        _add_sections(setup, configured.config, builtin.name)
     try:
         for plugin, source in integrations:
             if plugin.name in setup.installed:
@@ -64,7 +72,7 @@ def configure(
             context = replace(base, code_dir=base.code_dir / plugin.domain)
             configured = plugin.configure(context)
             setup.entries.extend(configured.entries)
-            setup.sections.update(configured.config)
+            _add_sections(setup, configured.config, plugin.name)
             setup.contexts[plugin.name] = context
             setup.installed[plugin.name] = {
                 "domain": plugin.domain,
@@ -82,9 +90,13 @@ def configure(
 def write_configuration(
     base: BuildContext, setup: Setup, *, port: int, frontend: bool
 ) -> None:
-    """Write ``configuration.yaml`` and the storage seeded before first start."""
-    (base.config_dir / "configuration.yaml").write_text(
-        mock_config.render(
+    """Write ``configuration.yaml`` and the storage seeded before first start.
+
+    Raises:
+        InstanceError: If a plugin's sections clash with the harness's own.
+    """
+    try:
+        text = mock_config.render(
             base.profile,
             time_zone=base.time_zone,
             frontend=frontend,
@@ -93,9 +105,10 @@ def write_configuration(
             history_until=base.until,
             domains=[item["domain"] for item in setup.installed.values()],
             sections=setup.sections,
-        ),
-        encoding="utf-8",
-    )
+        )
+    except sections.SectionError as err:
+        raise InstanceError(str(err)) from err
+    (base.config_dir / "configuration.yaml").write_text(text, encoding="utf-8")
     storage.write_http_config(base.config_dir, port)
     storage.write_config_entries(base.config_dir, setup.entries)
 

@@ -39,6 +39,7 @@ from .profiles import (
     Profile,
     entity_id,
 )
+from .sections import merge
 from .timeline import LATITUDE, LONGITUDE, SLEEP_CONFIDENCE, Resident as Person
 
 #: Prefix for the helper entities that drive the mock sensors.
@@ -610,7 +611,7 @@ def build(
 
     if sections is None:
         sections = profile_sections(profile) if profile else {}
-    config.update(sections)
+    merge(config, sections)
     return config
 
 

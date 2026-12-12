@@ -13,8 +13,10 @@ import urllib.request
 import zipfile
 
 import pytest
+import yaml
 
-from harness import instance as instance_module, plugins, sources
+from harness import instance as instance_module, plugins, sections, sources
+from harness.instance import build
 from harness.plugins import aod
 from harness.profiles import CHANNELS, PROFILES, get_profile
 
@@ -373,3 +375,84 @@ class TestFetching:
         )
         assert redirected is not None
         assert not redirected.has_header("Authorization")
+
+
+class TestSections:
+    """Sections from the house and from plugins are merged, not replaced."""
+
+    @staticmethod
+    def _flagged(name: str, config: dict) -> plugins.Plugin:
+        class Adds(plugins.Plugin):
+            part = True
+
+            def configure(self, context):
+                return plugins.Configured(config=config)
+
+        Adds.name = name
+        return Adds()
+
+    def _build(self, tmp_path, *added):
+        # The harness's own household part, then the plugins under test.
+        base = plugins.BuildContext(
+            config_dir=tmp_path,
+            profile=get_profile("family"),
+            code_dir=tmp_path / "custom_components",
+            time_zone="UTC",
+        )
+        builtins = [*plugins.parts(["household"]), *added]
+        setup = build.configure(base, builtins, [])
+        build.write_configuration(base, setup, port=8123, frontend=False)
+        text = (tmp_path / "configuration.yaml").read_text(encoding="utf-8")
+        return yaml.safe_load(text)
+
+    def test_a_plugins_helper_sits_beside_the_houses(self, tmp_path) -> None:
+        config = self._build(
+            tmp_path,
+            self._flagged(
+                "flag",
+                {
+                    "input_boolean": {"my_flag": {"name": "Mine"}},
+                    "logger": {"logs": {"custom_components.mine": "debug"}},
+                    "template": [{"sensor": [{"name": "Mine", "state": "1"}]}],
+                },
+            ),
+        )
+
+        helpers = config["input_boolean"]
+        assert "my_flag" in helpers
+        assert any(key.startswith("mock_") for key in helpers), "the house's helpers"
+        assert "custom_components.mine" in config["logger"]["logs"]
+        assert config["logger"]["default"] == "warning"
+        assert len(config["template"]) >= 2, "its template entry joined the house's"
+
+    def test_two_plugins_both_keep_their_helpers(self, tmp_path) -> None:
+        config = self._build(
+            tmp_path,
+            self._flagged("one", {"input_boolean": {"one": {"name": "One"}}}),
+            self._flagged("two", {"input_boolean": {"two": {"name": "Two"}}}),
+        )
+
+        assert {"one", "two"} <= set(config["input_boolean"])
+
+    def test_a_clashing_key_fails_the_build_naming_it(self, tmp_path) -> None:
+        with pytest.raises(instance_module.InstanceError, match="input_boolean.x"):
+            self._build(
+                tmp_path,
+                self._flagged("one", {"input_boolean": {"x": {"name": "A"}}}),
+                self._flagged("two", {"input_boolean": {"x": {"name": "B"}}}),
+            )
+
+    def test_a_plugin_cannot_change_the_harnesss_own_settings(self, tmp_path) -> None:
+        with pytest.raises(instance_module.InstanceError, match="homeassistant.name"):
+            self._build(
+                tmp_path,
+                self._flagged("rename", {"homeassistant": {"name": "Mine"}}),
+            )
+
+
+def test_merging_agrees_with_itself() -> None:
+    into: dict = {"a": {"b": 1}, "c": [1]}
+    sections.merge(into, {"a": {"b": 1, "d": 2}, "c": [2]})
+    assert into == {"a": {"b": 1, "d": 2}, "c": [1, 2]}
+    with pytest.raises(sections.SectionError, match="a.b is set twice by me"):
+        sections.merge(into, {"a": {"b": 9}}, who="me")
