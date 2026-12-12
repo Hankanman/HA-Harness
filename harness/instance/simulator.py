@@ -10,7 +10,13 @@ import subprocess
 import sys
 import time
 
-from .base import Record, alive, child_environment
+from .base import (
+    SIMULATOR_MARKER,
+    Record,
+    alive,
+    child_environment,
+    is_started_by_harness,
+)
 
 
 class Simulated(Record):
@@ -29,7 +35,11 @@ class Simulated(Record):
         """Whether the companion simulation's process is alive."""
         pid = self.meta.get("simulator_pid")
         try:
-            return bool(pid) and alive(int(pid))
+            return (
+                bool(pid)
+                and alive(int(pid))
+                and is_started_by_harness(int(pid), SIMULATOR_MARKER, self.path)
+            )
         except ValueError:
             return False
 
@@ -69,7 +79,9 @@ class Simulated(Record):
     def stop_simulator(self, *, timeout: float = 10.0) -> None:
         """End the companion simulation, if one is running."""
         pid = self.meta.get("simulator_pid")
-        if pid:
+        # Only a process that is the companion: after a reboot the recorded pid
+        # may be anything of the user's, and is then only forgotten.
+        if pid and self.simulator_running():
             with contextlib.suppress(OSError, ValueError):
                 os.kill(int(pid), signal.SIGTERM)
                 deadline = time.monotonic() + timeout

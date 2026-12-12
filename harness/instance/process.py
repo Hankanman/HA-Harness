@@ -13,9 +13,11 @@ from ..client import ApiError, Client
 from .base import (
     DEFAULT_PASSWORD,
     DEFAULT_USERNAME,
+    LAUNCH_MODULE,
     InstanceError,
     alive,
     child_environment,
+    is_started_by_harness,
 )
 from .simulator import Simulated
 
@@ -31,13 +33,17 @@ class Running(Simulated):
         """Whether the recorded process is still alive.
 
         Returns:
-            True if a pid is recorded and that process exists.
+            True if a pid is recorded and that process is the Home Assistant
+            this harness started for the instance, not whatever now has the
+            recorded pid after a reboot or a crash.
         """
         pid = self.meta.get("pid")
         if not pid:
             return False
         try:
-            return alive(int(pid))
+            return alive(int(pid)) and is_started_by_harness(
+                int(pid), LAUNCH_MODULE, self.path
+            )
         except ValueError:
             return False
 
@@ -61,10 +67,10 @@ class Running(Simulated):
         command = [
             sys.executable,
             "-m",
-            "harness._launch",
-            str(self.path),
+            LAUNCH_MODULE,
+            str(self.path.absolute()),
             "--log-file",
-            str(self.path / "home-assistant.log"),
+            str(self.path.absolute() / "home-assistant.log"),
         ]
         if debug:
             command.append("--debug")
@@ -190,6 +196,12 @@ class Running(Simulated):
         if not pid:
             return
         pid = int(pid)
+        if not is_started_by_harness(pid, LAUNCH_MODULE, self.path):
+            # Not ours any more (a reboot or crash left the pid for another
+            # process): forget it rather than signal something else.
+            self.meta["pid"] = None
+            self.save()
+            return
         try:
             os.kill(pid, signal.SIGTERM)
         except OSError, ValueError:
