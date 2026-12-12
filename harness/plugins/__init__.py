@@ -44,7 +44,7 @@ from pathlib import Path
 import sys
 import tomllib
 from types import ModuleType
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from ..history import AreaHistory
@@ -307,12 +307,39 @@ def project_config(project: Path) -> dict[str, Any]:
 
     Returns:
         The table.
+
+    Raises:
+        PluginError: If ``pyproject.toml`` can't be read, or the table or
+            what it holds is not the shape the harness expects.
     """
     path = project / "pyproject.toml"
     if not path.is_file():
         return {}
-    with path.open("rb") as handle:
-        return dict(tomllib.load(handle).get("tool", {}).get("harness", {}))
+    try:
+        with path.open("rb") as handle:
+            document = tomllib.load(handle)
+    except (OSError, tomllib.TOMLDecodeError) as err:
+        raise PluginError(f"{path}: can't read it: {err}") from err
+    table: Any = document.get("tool", {}).get("harness", {})
+    if not isinstance(table, dict):
+        raise PluginError(f"{path}: [tool.harness] must be a table")
+    table = cast("dict[str, Any]", table)
+    registered: Any = table.get("plugins", {})
+    if not isinstance(registered, dict) or not all(
+        isinstance(ref, str) for ref in cast("dict[str, Any]", registered).values()
+    ):
+        raise PluginError(
+            f"{path}: [tool.harness.plugins] must be a table of "
+            '`name = "module:attribute"` (or "file.py:attribute")'
+        )
+    integrations: Any = table.get("integrations", [])
+    if not isinstance(integrations, list) or not all(
+        isinstance(spec, str) for spec in cast("list[Any]", integrations)
+    ):
+        raise PluginError(
+            f'{path}: [tool.harness] integrations must be a list of strings, e.g. ["aod"]'
+        )
+    return dict(table)
 
 
 def _load_file(path: Path) -> ModuleType:
@@ -333,8 +360,12 @@ def _load_file(path: Path) -> ModuleType:
     return module
 
 
-def _load(reference: str) -> Plugin:
+def _load(reference: str, name: str | None = None) -> Plugin:
     """Import a plugin from ``module:attribute`` or ``path/to/file.py:attribute``.
+
+    Args:
+        reference: Where it is.
+        name: What it is registered as, to say so when it fails.
 
     Raises:
         PluginError: If it can't be imported or isn't a plugin.
@@ -349,11 +380,15 @@ def _load(reference: str) -> Plugin:
             else import_module(module_name)
         )
         found = getattr(module, attribute or "plugin")
-    except (ImportError, AttributeError, OSError) as err:
-        raise PluginError(f"can't load plugin {reference!r}: {err}") from err
-    plugin = found() if isinstance(found, type) else found
+        plugin = found() if isinstance(found, type) else found
+    except Exception as err:
+        label = f"plugin {name!r} ({reference!r})" if name else f"plugin {reference!r}"
+        raise PluginError(
+            f"{label} failed to load: {type(err).__name__}: {err}"
+        ) from err
     if not isinstance(plugin, Plugin):
-        raise PluginError(f"{reference!r} is not a harness plugin")
+        label = f"plugin {name!r} ({reference!r})" if name else repr(reference)
+        raise PluginError(f"{label} is not a harness plugin")
     return plugin
 
 
@@ -391,13 +426,35 @@ def register_profiles(found: Mapping[str, Plugin]) -> None:
                 )
 
 
-def available(project: Path) -> dict[str, Plugin]:
+def available(project: Path, *, problems: list[str] | None = None) -> dict[str, Plugin]:
     """Every plugin the project can use, loaded, by name.
 
+    Args:
+        project: The directory the harness runs in.
+        problems: When given, a plugin that can't be loaded (or a
+            ``pyproject.toml`` that can't be read) is skipped and its error
+            added here, so one broken plugin doesn't stop every command.
+
     Raises:
-        PluginError: If one of them can't be loaded.
+        PluginError: If one of them can't be loaded and ``problems`` is not
+            given.
     """
-    return {name: _load(ref) for name, ref in references(project).items()}
+    try:
+        named = references(project)
+    except PluginError as err:
+        if problems is None:
+            raise
+        problems.append(str(err))
+        named = dict(BUNDLED)
+    found: dict[str, Plugin] = {}
+    for name, ref in named.items():
+        try:
+            found[name] = _load(ref, name)
+        except PluginError as err:
+            if problems is None:
+                raise
+            problems.append(str(err))
+    return found
 
 
 def default_integrations(project: Path) -> list[str]:

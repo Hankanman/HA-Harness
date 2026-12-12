@@ -159,17 +159,24 @@ def resolve_profile(reference: str) -> Profile:
     return get_profile(reference)
 
 
-def register_directory(directory: Path) -> None:
+def register_directory(directory: Path, *, problems: list[str] | None = None) -> None:
     """Offer the profile files in a folder to ``--profile``, by name.
 
+    Args:
+        directory: The folder.
+        problems: When given, a file that can't be used is skipped and its
+            error added here, rather than stopping at it.
+
     Raises:
-        ProfileError: If one can't be used, or reuses another profile's name.
+        ProfileError: If one can't be used, or reuses another profile's
+            name, and ``problems`` is not given.
     """
-    for profile in load_directory(directory).values():
+    for profile in load_directory(directory, problems=problems).values():
         if PROFILES.setdefault(profile.name, profile) != profile:
-            raise ProfileError(
-                f"{directory}: there is already a profile {profile.name!r}"
-            )
+            message = f"{directory}: there is already a profile {profile.name!r}"
+            if problems is None:
+                raise ProfileError(message)
+            problems.append(message)
 
 
 def get_profile(name: str) -> Profile:

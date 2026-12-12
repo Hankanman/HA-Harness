@@ -23,7 +23,8 @@ otherwise. The houses on offer are:
 3. any a [plugin](plugins.md) adds.
 
 A name can't be offered twice. A file in `profiles/` that fails to load, or
-reuses a name, stops every command, so fix it or move it out.
+reuses a name, is named in a warning on stderr and left out; the other files
+and every command still work.
 
 An instance built from a file path keeps its own copy (`profile.yaml`), so it
 still opens if the file moves. One built from a name looks the name up each

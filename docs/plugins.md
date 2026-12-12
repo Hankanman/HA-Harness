@@ -51,10 +51,14 @@ my_thing = "my_thing_harness:plugin"
 ```
 
 `harness plugins` lists what the current directory can use. Every plugin is
-loaded, and its `profiles()` called, on every command, so a plugin that fails
-to load stops every command, even `--help`, `stop` and `destroy`: with
-`error: can't load plugin ...` for a missing module, file or attribute, and
-with a traceback for a syntax error or anything else raised on import.
+loaded, and its `profiles()` called, on every command. One that fails to load
+(a missing module, file or attribute, a syntax error, anything raised on
+import) is named in a warning on stderr, `warning: plugin 'my_thing'
+('my_thing_harness:plugin') failed to load: ... (left out)`, and left out, so
+`--help`, `stop` and `destroy` still work; a `--with my_thing` then says there
+is no such plugin. A `pyproject.toml` that can't be read, or whose
+`[tool.harness]` isn't the shape above, is reported the same way and only the
+bundled plugins are used.
 
 The harness reads `pyproject.toml` and `profiles/` from the current directory,
 so run it from the project that built an instance, for every command on that

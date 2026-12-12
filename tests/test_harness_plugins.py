@@ -15,10 +15,11 @@ import zipfile
 import pytest
 import yaml
 
-from harness import instance as instance_module, plugins, sections, sources
+from harness import cli, instance as instance_module, plugins, sections, sources
+from harness.house.loader import load_directory
 from harness.instance import build
 from harness.plugins import aod
-from harness.profiles import CHANNELS, PROFILES, get_profile
+from harness.profiles import CHANNELS, PROFILES, ProfileError, get_profile
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DOMAIN = aod.DOMAIN
@@ -456,3 +457,109 @@ def test_merging_agrees_with_itself() -> None:
     assert into == {"a": {"b": 1, "d": 2}, "c": [1, 2]}
     with pytest.raises(sections.SectionError, match="a.b is set twice by me"):
         sections.merge(into, {"a": {"b": 9}}, who="me")
+
+
+class TestBrokenSetups:
+    """A broken plugin, pyproject.toml or profile file doesn't stop every command."""
+
+    @staticmethod
+    def _project(tmp_path: Path, pyproject: str = "", **files: str) -> Path:
+        (tmp_path / "pyproject.toml").write_text(pyproject, encoding="utf-8")
+        for name, text in files.items():
+            target = tmp_path / name.replace("__", "/")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+        return tmp_path
+
+    def test_a_plugin_that_fails_to_import_is_named_and_left_out(
+        self, tmp_path
+    ) -> None:
+        project = self._project(
+            tmp_path,
+            '[tool.harness.plugins]\nbroken = "broken.py:plugin"\n',
+            **{"broken.py": "def (:\n"},
+        )
+        problems: list[str] = []
+        found = plugins.available(project, problems=problems)
+
+        assert "aod" in found
+        assert "broken" not in found
+        (problem,) = problems
+        assert "plugin 'broken' ('" in problem
+        assert "SyntaxError" in problem
+
+    def test_without_asking_to_skip_it_still_raises(self, tmp_path) -> None:
+        project = self._project(
+            tmp_path,
+            '[tool.harness.plugins]\nbroken = "broken.py:plugin"\n',
+            **{"broken.py": "raise RuntimeError('boom')\n"},
+        )
+        with pytest.raises(plugins.PluginError, match="plugin 'broken'.*boom"):
+            plugins.available(project)
+
+    @pytest.mark.parametrize(
+        ("pyproject", "message"),
+        [
+            ("[tool.harness\n", "can't read it"),
+            (
+                '[tool.harness]\nplugins = ["a"]\n',
+                r"\[tool.harness.plugins\] must be a table",
+            ),
+            ("[tool.harness]\nplugins = { a = 3 }\n", "must be a table"),
+            ('[tool.harness]\nintegrations = "aod"\n', "integrations must be a list"),
+            ('tool = { harness = "x" }\n', r"\[tool.harness\] must be a table"),
+        ],
+    )
+    def test_a_malformed_pyproject_is_one_clear_error(
+        self, tmp_path, pyproject: str, message: str
+    ) -> None:
+        project = self._project(tmp_path, pyproject)
+        with pytest.raises(plugins.PluginError, match=message):
+            plugins.project_config(project)
+        problems: list[str] = []
+        found = plugins.available(project, problems=problems)
+        assert "aod" in found, "the bundled plugins still load"
+        assert len(problems) == 1
+
+    def test_a_bad_profile_file_is_skipped_and_the_rest_load(self, tmp_path) -> None:
+        good = REPO_ROOT / "profiles" / "family.yaml"
+        if not good.is_file():
+            good = next((REPO_ROOT / "harness").rglob("couple.yaml"))
+        folder = tmp_path / "profiles"
+        folder.mkdir()
+        (folder / "bad.yaml").write_text("name: [\n", encoding="utf-8")
+        (folder / "mine.yaml").write_text(
+            good.read_text(encoding="utf-8").replace(
+                f"name: {good.stem}", "name: mine", 1
+            ),
+            encoding="utf-8",
+        )
+        problems: list[str] = []
+        found = load_directory(folder, problems=problems)
+
+        assert "mine" in found
+        (problem,) = problems
+        assert "bad.yaml" in problem
+        with pytest.raises(ProfileError):
+            load_directory(folder)
+
+    def test_help_still_works_with_a_broken_plugin_and_profile(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch, capsys
+    ) -> None:
+        self._project(
+            tmp_path,
+            '[tool.harness.plugins]\nbroken = "broken.py:plugin"\n',
+            **{"broken.py": "def (:\n", "profiles__bad.yaml": "name: [\n"},
+        )
+        monkeypatch.chdir(tmp_path)
+
+        with pytest.raises(SystemExit) as stopped:
+            cli.main(["--help"])
+        out = capsys.readouterr()
+        assert stopped.value.code == 0
+        assert "plugin 'broken'" in out.err
+        assert "bad.yaml" in out.err
+        assert "(left out)" in out.err
+        assert "usage:" in out.out
+        # And a command that needs nothing of them runs.
+        assert cli.main(["profiles"]) == 0

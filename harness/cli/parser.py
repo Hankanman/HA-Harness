@@ -27,7 +27,7 @@ from .commands import (
     cmd_stop,
     cmd_tui,
 )
-from .output import PROG, RED, colour
+from .output import PROG, RED, YELLOW, colour
 
 type Subparsers = argparse._SubParsersAction[argparse.ArgumentParser]  # noqa: SLF001
 
@@ -161,10 +161,18 @@ def build_parser(available: dict[str, Plugin] | None = None) -> argparse.Argumen
     Returns:
         The configured parser.
     """
+    # A plugin or profile file that can't be loaded is reported and left out,
+    # not allowed to stop every command (``--help``, ``stop``, ``destroy``).
+    problems: list[str] = []
     if available is None:
-        available = plugins.available(project())
-    plugins.register_profiles(available)
-    register_directory(project() / "profiles")
+        available = plugins.available(project(), problems=problems)
+    try:
+        plugins.register_profiles(available)
+    except PluginError as err:
+        problems.append(str(err))
+    register_directory(project() / "profiles", problems=problems)
+    for problem in problems:
+        print(f"{colour('warning', YELLOW)}: {problem} (left out)", file=sys.stderr)
     parser = argparse.ArgumentParser(
         prog=PROG,
         description=(

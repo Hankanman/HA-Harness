@@ -558,18 +558,36 @@ def load_profile(path: Path) -> Profile:
     return load_text(text, str(path))
 
 
-def load_directory(directory: Path) -> dict[str, Profile]:
+def load_directory(
+    directory: Path, *, problems: list[str] | None = None
+) -> dict[str, Profile]:
     """Every ``.yaml`` or ``.yml`` profile in a folder, by name.
 
+    Args:
+        directory: The folder.
+        problems: When given, a file that can't be used is skipped and its
+            error added here, rather than stopping at it.
+
     Raises:
-        ProfileError: If one can't be used, or two share a name.
+        ProfileError: If one can't be used, or two share a name, and
+            ``problems`` is not given.
     """
     found: dict[str, Profile] = {}
     if not directory.is_dir():
         return found
     for path in sorted([*directory.glob("*.yaml"), *directory.glob("*.yml")]):
-        profile = load_profile(path)
+        try:
+            profile = load_profile(path)
+        except ProfileError as err:
+            if problems is None:
+                raise
+            problems.append(str(err))
+            continue
         if profile.name in found:
-            raise ProfileError(f"{path}: there is already a profile {profile.name!r}")
+            message = f"{path}: there is already a profile {profile.name!r}"
+            if problems is None:
+                raise ProfileError(message)
+            problems.append(message)
+            continue
         found[profile.name] = profile
     return found
