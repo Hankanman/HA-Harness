@@ -1100,3 +1100,26 @@ class TestSimulate:
         args = parser().parse_args(["simulate", "--dir", str(made.path), "--endless"])
         assert household_plugin.cmd_simulate(args) == 0
         assert len(ran) == 1
+
+
+class TestCatchUp:
+    def test_the_stretch_the_backfill_took_is_lived_until_up_to_date(self) -> None:
+        end = datetime(2026, 12, 12, 12, 0, tzinfo=UTC)
+        later = end + timedelta(hours=2)
+        assert backfill.catch_up_span(end, later) == (end, later)
+        # Within the margin there is nothing worth planning.
+        near = end + backfill.CATCH_UP_GAP
+        assert backfill.catch_up_span(end, near) is None
+        assert backfill.catch_up_span(end, end) is None
+
+    def test_a_replay_is_faster_than_real_time_so_the_passes_end(self) -> None:
+        # Each pass takes a fraction r < 1 of the stretch it lives, so what is
+        # left after it shrinks geometrically and the loop stops.
+        end = datetime(2026, 12, 12, 12, 0, tzinfo=UTC)
+        lived, now, passes = end, end + timedelta(hours=3), 0
+        while span := backfill.catch_up_span(lived, now):
+            took = (span[1] - span[0]) * 0.05
+            lived, now = span[1], span[1] + took
+            passes += 1
+            assert passes < 20
+        assert passes >= 2

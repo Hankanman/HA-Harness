@@ -48,9 +48,11 @@ however old its `--until`. It is a fixed number of days, so an instance left
 running for weeks past that will in time lose its oldest days.
 
 The plan ends at the moment the backfill started. The time the backfill itself
-took (minutes, or hours for a long one) is not lived: the clock is moved on to
-now with every sensor where the plan left it, and the live simulation picks up
-from there.
+took (minutes, or hours for a long one) is lived too: once the plan is done, the
+stretch since it ended is planned and replayed, and the next, until the clock
+is within five minutes of now, which is only skipped over. Each pass is shorter
+than the one before, because replaying is faster than real time. The truth
+covers all of it, and the live simulation picks up from there.
 
 How long it takes depends on what is installed. The bare `family` house,
 with no integration watching, lives two days in about twenty seconds. With Area Occupancy Detection watching it, a
