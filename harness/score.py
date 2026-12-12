@@ -25,6 +25,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 import json
+import logging
 from pathlib import Path
 import sqlite3
 import statistics
@@ -40,6 +41,25 @@ TRUTH_FILE = "truth.jsonl"
 CLEAR_MIN_SECONDS = 60.0
 
 
+def _repair_tail(path: Path) -> None:
+    """Separate a complete last record or drop only an interrupted write."""
+    with path.open("r+b") as handle:
+        _ = handle.seek(-1, 2)
+        if handle.read(1) == b"\n":
+            return
+        _ = handle.seek(0)
+        tail = handle.read().rpartition(b"\n")[2]
+        try:
+            json.loads(tail)
+        except json.JSONDecodeError, UnicodeDecodeError:
+            logging.getLogger(__name__).warning(
+                "Removing incomplete record from %s", path
+            )
+            _ = handle.truncate(handle.tell() - len(tail))
+        else:
+            _ = handle.write(b"\n")
+
+
 class TruthLog:
     """Appends the truth to an instance's ``truth.jsonl`` as it is driven.
 
@@ -53,6 +73,8 @@ class TruthLog:
         self.path = path
         if reset and path.exists():
             path.unlink()
+        elif path.exists() and path.stat().st_size:
+            _repair_tail(path)
 
     def _write(self, record: dict[str, Any]) -> None:
         with self.path.open("a", encoding="utf-8") as handle:
@@ -122,10 +144,18 @@ def read_truth(path: Path) -> Truth:
     covered: list[Span] = []
     occupied: dict[str, list[Span]] = {}
     activities: dict[tuple[str, str], list[Span]] = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in path.read_bytes().splitlines(keepends=True):
         if not line.strip():
             continue
-        record = json.loads(line)
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError, UnicodeDecodeError:
+            if line.endswith(b"\n"):
+                raise
+            logging.getLogger(__name__).warning(
+                "Ignoring incomplete record in %s", path
+            )
+            break
         if "window" in record:
             a, b = record["window"]
             covered = merge(
