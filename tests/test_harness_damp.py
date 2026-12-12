@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+import json
 from pathlib import Path
 from statistics import mean, median
 
@@ -137,7 +138,7 @@ class TestScoreArea:
         )
         assert (result.washes, result.detected, result.missed) == (1, 1, 0)
         assert result.detect_lag_median == 120.0
-        assert (result.visits, result.named, result.named_share) == (1, 0, 0.0)
+        assert (result.visits, result.mistaken, result.mistaken_share) == (1, 0, 0.0)
 
     def test_a_shower_never_named_is_missed(self) -> None:
         shower = [_span(10, 25)]
@@ -156,20 +157,20 @@ class TestScoreArea:
         visits = [_span(100, 104), _span(200, 203), _span(300, 306), _span(400, 405)]
         named = {"showering": [_span(101, 110), _span(301, 303), _span(401, 410)]}
         result = self._score(visits, {}, named)
-        assert (result.visits, result.named) == (4, 3)
-        assert result.named_share == 0.75
+        assert (result.visits, result.mistaken) == (4, 3)
+        assert result.mistaken_share == 0.75
 
     def test_a_long_stay_is_not_a_short_visit(self) -> None:
         result = self._score([_span(100, 160)], {}, {"showering": [_span(101, 110)]})
         assert result.visits == 0
-        assert result.named_share is None
+        assert result.mistaken_share is None
 
     def test_a_visit_that_was_a_wash_is_not_a_mistake(self) -> None:
         shower = [_span(10, 25)]
         result = self._score(
             shower, {"showering": shower}, {"showering": [_span(11, 25)]}
         )
-        assert (result.visits, result.named) == (0, 0)
+        assert (result.visits, result.mistaken) == (0, 0)
 
     def test_only_the_scored_time_counts(self) -> None:
         result = washing.score_area(
@@ -181,6 +182,108 @@ class TestScoreArea:
         )
         assert result.washes == 1
         assert result.visits == 0
+
+
+class TestWashingMeasures:
+    SCORED = [_span(0, 600)]
+
+    def _score(self, visits, washes, named) -> washing.WashScore:
+        return washing.score_area("Bathroom", visits, washes, named, self.SCORED)
+
+    def test_a_short_visit_straight_after_a_shower_is_not_blamed_for_it(self) -> None:
+        # The entity went on saying "showering" after the shower, into the
+        # next visit: that is the shower's slow clearing, not a mistake.
+        shower = [_span(10, 25)]
+        named = {"showering": [_span(11, 106)]}
+        result = self._score([*shower, _span(100, 104)], {"showering": shower}, named)
+        assert (result.visits, result.mistaken) == (1, 0)
+        assert result.detected == 1
+
+    def test_naming_for_an_instant_is_not_naming_it(self) -> None:
+        shower = [_span(10, 25)]
+        blip = (_at(12), _at(12) + timedelta(seconds=1))
+        result = self._score(
+            [*shower, _span(100, 104)], {"showering": shower}, {"showering": [blip]}
+        )
+        assert result.detected == 0
+        assert result.missed == 1
+
+    def test_the_summary_keys_say_what_the_table_columns_say(self) -> None:
+        shower = [_span(10, 25)]
+        result = self._score(
+            [*shower], {"showering": shower}, {"showering": [_span(11, 20)]}
+        )
+        keys = set(json.loads(washing.scores_json([result]))[0])
+        assert {"detected", "mistaken", "mistaken_share"} <= keys
+        assert "named" not in keys and "named_share" not in keys
+        header = washing.format_scores([result]).splitlines()[0]
+        assert "detected" in header and "mistaken" in header
+
+    def test_time_the_entity_was_unavailable_is_not_scored_as_missed(
+        self, tmp_path: Path
+    ) -> None:
+        log = score.TruthLog(tmp_path / score.TRUTH_FILE, reset=True)
+        log.window(_at(0), _at(600))
+        log("Bathroom", _at(10), _at(25))
+        log.activity("Bathroom", "showering", _at(10), _at(25))
+        log.gap(_at(600), _at(100_000))
+        entity = "sensor.bathroom_detected_activity"
+        _recorder(
+            tmp_path / "home-assistant_v2.db",
+            [
+                (entity, "idle", _at(0)),
+                (entity, "unavailable", _at(5)),
+                (entity, "idle", _at(30)),
+            ],
+        )
+        entity_for = score.entity_template("sensor.{area}_detected_activity")
+
+        (result,) = washing.score_instance(
+            tmp_path, [("bathroom", "Bathroom")], entity_for
+        )
+
+        assert result.washes == 0, "the shower fell in time the entity was unavailable"
+
+
+class TestWashingCommand:
+    @staticmethod
+    def _args(path: Path, *extra: str):
+        from test_harness import parser  # noqa: PLC0415
+
+        return parser().parse_args(
+            ["score", "--dir", str(path), "--washing", "sensor.{area}_x", *extra]
+        )
+
+    @staticmethod
+    def _made(tmp_path: Path) -> Path:
+        from test_harness import bare  # noqa: PLC0415
+
+        return bare(tmp_path / "inst").path
+
+    def test_entity_and_min_visit_are_refused_not_ignored(
+        self, tmp_path: Path, capsys
+    ) -> None:
+        from harness.plugins import household  # noqa: PLC0415
+
+        path = self._made(tmp_path)
+        for extra in (("--entity", "binary_sensor.{area}_o"), ("--min-visit", "30")):
+            assert household.cmd_score(self._args(path, *extra)) == 1
+            assert "belong to the occupancy score" in capsys.readouterr().err
+
+    def test_nothing_to_score_is_an_empty_list_under_json(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+    ) -> None:
+        from harness.plugins import household  # noqa: PLC0415
+
+        path = self._made(tmp_path)
+        monkeypatch.setattr(washing, "score_instance", lambda *_a, **_k: [])
+
+        assert household.cmd_score(self._args(path, "--json")) == 0
+        assert json.loads(capsys.readouterr().out) == []
+        assert household.cmd_score(self._args(path)) == 1
+        err = capsys.readouterr().err
+        assert "no shower or bath to score" in err
+        assert "family-damp-bathroom" not in err
 
 
 class TestInstance:
@@ -213,7 +316,7 @@ class TestInstance:
         assert result.area == "Bathroom"
         assert (result.detected, result.missed) == (1, 0)
         assert result.detect_lag_median == 60.0
-        assert (result.visits, result.named) == (1, 1)
+        assert (result.visits, result.mistaken) == (1, 1)
         text = washing.format_scores([result])
         assert "Bathroom" in text
         assert "100%" in text

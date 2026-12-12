@@ -34,6 +34,13 @@ def _score_washing(
     args: argparse.Namespace, instance: Instance, areas: list[tuple[str, str]]
 ) -> int:
     """Grade how an activity entity named the showers and baths."""
+    if args.entity or args.min_visit:
+        print(
+            "--washing grades the entity it is given: --entity and --min-visit "
+            "belong to the occupancy score, not this one",
+            file=sys.stderr,
+        )
+        return 1
     try:
         entity_for = score.entity_template(args.washing)
         scores = washing.score_instance(
@@ -51,9 +58,14 @@ def _score_washing(
         )
         return 1
     if not scores:
+        # Nothing to score is an answer, not a failure of the command: JSON
+        # says so as an empty list.
+        if args.json:
+            print(washing.scores_json(scores))
+            return 0
         print(
-            "no shower or bath to score: the profile has none (try "
-            "family-damp-bathroom), or the entity has no history yet",
+            "no shower or bath to score: the house has no one who showers or "
+            "bathes in a room, or the entity has no history yet",
             file=sys.stderr,
         )
         return 1
@@ -79,6 +91,7 @@ def cmd_score(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 1
+    missing: list[str] = []
     try:
         scores = score.score_instance(
             instance.path,
@@ -86,12 +99,28 @@ def cmd_score(args: argparse.Namespace) -> int:
             entity_for,
             last_hours=args.hours,
             min_visit_seconds=args.min_visit,
+            missing=missing,
         )
     except FileNotFoundError as err:
         print(
             f"nothing to score in {instance.path}: no {err.filename}. Scoring "
             "needs an instance that lived through backfill or the real-time "
             "simulation (not --seed-db).",
+            file=sys.stderr,
+        )
+        return 1
+    for entity in missing:
+        print(
+            f"warning: {entity} has no history in the recorder, so its area is "
+            "left out (a mistyped --entity, or an integration that isn't "
+            "recording it)",
+            file=sys.stderr,
+        )
+    if not scores:
+        print(
+            f"nothing to score: none of the {len(missing)} area entities has any "
+            "history. Check the entity (--entity must name a real one, with "
+            "{area} where the area's slug goes)",
             file=sys.stderr,
         )
         return 1

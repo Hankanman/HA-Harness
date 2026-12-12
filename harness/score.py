@@ -27,6 +27,7 @@ from datetime import UTC, datetime, timedelta
 import io
 import json
 import logging
+import math
 from pathlib import Path
 import sqlite3
 import statistics
@@ -254,9 +255,12 @@ class AreaScore:
         area: The area's name.
         hours: Hours scored.
         occupied_hours: Hours it was really occupied.
-        accuracy: Share of the time it agreed with the truth.
-        recall: Share of the occupied time it said occupied.
-        precision: Share of the time it said occupied that someone was.
+        accuracy: Share of the time it agreed with the truth; ``None`` with
+            no time scored.
+        recall: Share of the occupied time it said occupied; ``None`` when
+            the area was never occupied.
+        precision: Share of the time it said occupied that someone was;
+            ``None`` when it never said occupied.
         false_clears: Times it cleared for a minute or more on someone
             still there.
         false_clears_per_day: The same, per day scored.
@@ -271,9 +275,9 @@ class AreaScore:
     area: str
     hours: float
     occupied_hours: float
-    accuracy: float
-    recall: float
-    precision: float
+    accuracy: float | None
+    recall: float | None
+    precision: float | None
     false_clears: int
     false_clears_per_day: float
     phantom_hours: float
@@ -282,20 +286,41 @@ class AreaScore:
     detect_lag_median: float | None
 
 
-def _lag(
-    moment: datetime, spans: Sequence[Span], want_on: bool, limit: timedelta
+def _clear_lag(
+    moment: datetime, status: Sequence[Span], limit: timedelta
 ) -> float | None:
-    """Seconds from ``moment`` until the status is (or stops being) on."""
-    for a, b in spans:
-        if want_on:
-            if b <= moment:
-                continue
-            if a <= moment:
-                return 0.0
-            return (a - moment).total_seconds() if a - moment <= limit else None
-        if a <= moment < b:
-            return (b - moment).total_seconds() if b - moment <= limit else None
-    return None if want_on else 0.0
+    """Seconds the status stayed on after ``moment``, when it was on then.
+
+    ``None`` if it was already off (it cleared before they left, which is a
+    false clear, not a lag) or stayed on past ``limit``.
+    """
+    for a, b in status:
+        if a < moment <= b:
+            lag = (b - moment).total_seconds()
+            return lag if b - moment <= limit else None
+    return None
+
+
+def _detect_lag(
+    arrival: datetime,
+    leaves: datetime,
+    status: Sequence[Span],
+    limit: timedelta,
+) -> float | None:
+    """Seconds from an arrival until the status came on, for a room it was off in.
+
+    ``None`` if it was already on before they arrived (nothing to detect),
+    came on only after they had left (it never noticed this visit), or took
+    longer than ``limit``. Coming on at the very moment is a lag of zero.
+    """
+    if any(a < arrival < b for a, b in status):
+        return None
+    for a, _ in status:
+        if a >= arrival:
+            if a >= leaves or a - arrival > limit:
+                return None
+            return (a - arrival).total_seconds()
+    return None
 
 
 def score_area(
@@ -347,32 +372,33 @@ def score_area(
     for index, (_, b) in enumerate(truth):
         if not any(s_a <= b < s_b for s_a, s_b in scored):
             continue
-        lag = _lag(b, status, want_on=False, limit=limit)
+        lag = _clear_lag(b, status, limit)
         back = truth[index + 1][0] if index + 1 < len(truth) else None
         # Someone back before it cleared: there was no clear to time.
         if lag is not None and (back is None or b + timedelta(seconds=lag) < back):
             clear_lags.append(lag)
     detect_lags = [
         lag
-        for a, _ in truth
+        for a, b in truth
         if any(s_a < a < s_b for s_a, s_b in scored)
-        and (lag := _lag(a, status, want_on=True, limit=limit)) is not None
+        and (lag := _detect_lag(a, b, status, limit)) is not None
     ]
 
     def quantile(values: list[float], q: float) -> float | None:
+        """The nearest-rank quantile: the smallest value with ``q`` at or below it."""
         if not values:
             return None
         values = sorted(values)
-        return values[min(len(values) - 1, int(q * len(values)))]
+        return values[min(len(values) - 1, max(0, math.ceil(q * len(values)) - 1))]
 
     days = total / 86400 if total else 0.0
     return AreaScore(
         area=area,
         hours=round(total / 3600, 2),
         occupied_hours=round(occupied / 3600, 2),
-        accuracy=round(agree / total, 4) if total else 0.0,
-        recall=round(both / occupied, 4) if occupied else 0.0,
-        precision=round(both / said, 4) if said else 0.0,
+        accuracy=round(agree / total, 4) if total else None,
+        recall=round(both / occupied, 4) if occupied else None,
+        precision=round(both / said, 4) if said else None,
         false_clears=len(clears),
         false_clears_per_day=round(len(clears) / days, 2) if days else 0.0,
         phantom_hours=round(_seconds(phantom) / 3600, 2),
@@ -458,6 +484,7 @@ def score_instance(
     since: datetime | None = None,
     last_hours: float | None = None,
     min_visit_seconds: float = 0.0,
+    missing: list[str] | None = None,
 ) -> list[AreaScore]:
     """Grade every area of an instance.
 
@@ -469,6 +496,9 @@ def score_instance(
         last_hours: Score only the last this-many hours of the truth (from
             where it ends, not from now: a ``--until`` build ended earlier).
         min_visit_seconds: Leave out visits shorter than this.
+        missing: When given, an area whose entity has no history in the
+            recorder (a mistyped ``--entity``) is left out and its entity
+            id added here; otherwise it would score as all zeros.
 
     Raises:
         FileNotFoundError: If it has no truth file or no recorder.
@@ -482,6 +512,9 @@ def score_instance(
     states = read_states(recorder, [entity_for(slug) for slug, _ in areas])
     scores: list[AreaScore] = []
     for slug, name in areas:
+        if missing is not None and entity_for(slug) not in states:
+            missing.append(entity_for(slug))
+            continue
         on, known = states.get(entity_for(slug), ([], []))
         scored = intersect(truth.covered, known)
         if since is not None:
@@ -506,21 +539,25 @@ def format_scores(scores: Sequence[AreaScore]) -> str:
             return "-"
         return f"{value / 60:.1f}m" if value >= 60 else f"{value:.0f}s"
 
+    def share(value: float | None, width: int) -> str:
+        del width
+        return "-" if value is None else f"{value:.1%}"
+
     header = (
         f"{'area':<16}{'hours':>7}{'occ h':>7}{'acc':>7}{'recall':>8}{'prec':>7}"
         f"{'clears/d':>9}{'phantom h':>10}{'clear lag':>10}{'p90':>8}{'detect':>8}"
     )
     lines = [header, "-" * len(header)]
     lines.extend(
-        f"{s.area:<16}{s.hours:>7.1f}{s.occupied_hours:>7.1f}{s.accuracy:>7.1%}"
-        f"{s.recall:>8.1%}{s.precision:>7.1%}{s.false_clears_per_day:>9.2f}"
+        f"{s.area:<16}{s.hours:>7.1f}{s.occupied_hours:>7.1f}{share(s.accuracy, 7):>7}"
+        f"{share(s.recall, 8):>8}{share(s.precision, 7):>7}{s.false_clears_per_day:>9.2f}"
         f"{s.phantom_hours:>10.2f}{seconds(s.clear_lag_median):>10}"
         f"{seconds(s.clear_lag_p90):>8}{seconds(s.detect_lag_median):>8}"
         for s in scores
     )
     hours = sum(s.hours for s in scores)
     if hours:
-        weighted = sum(s.accuracy * s.hours for s in scores) / hours
+        weighted = sum((s.accuracy or 0.0) * s.hours for s in scores) / hours
         clears = sum(s.false_clears for s in scores)
         days = max(s.hours for s in scores) / 24
         lines.append("-" * len(header))

@@ -29,6 +29,9 @@ WASHING = ("showering", "bathing")
 #: A visit this short or shorter is a short visit: a wash, a loo trip, teeth.
 SHORT_VISIT = timedelta(minutes=20)
 
+#: Naming something for less than this is a blip, not naming it.
+MIN_NAMED = timedelta(seconds=10)
+
 
 @dataclass(slots=True)
 class WashScore:
@@ -43,9 +46,10 @@ class WashScore:
         detect_lag_median: Median seconds from a wash starting to being
             named, over those detected.
         visits: Short visits that were not a wash.
-        named: Of those, how many it named a shower or a bath.
-        named_share: ``named / visits``: how often it mistook a visit for
-            a wash.
+        mistaken: Of those, how many it took for a wash: it began naming a
+            shower or a bath during the visit.
+        mistaken_share: ``mistaken / visits``: how often it mistook a visit
+            for a wash.
     """
 
     area: str
@@ -54,8 +58,8 @@ class WashScore:
     missed: int
     detect_lag_median: float | None
     visits: int
-    named: int
-    named_share: float | None
+    mistaken: int
+    mistaken_share: float | None
 
 
 def named_spans(
@@ -98,7 +102,11 @@ def score_area(
             if not intersect([(a, b)], scored):
                 continue
             total += 1
-            hits = intersect([(a, b)], named.get(kind, []))
+            hits = [
+                hit
+                for hit in intersect([(a, b)], named.get(kind, []))
+                if hit[1] - hit[0] >= MIN_NAMED
+            ]
             if hits:
                 detected += 1
                 lags.append((hits[0][0] - a).total_seconds())
@@ -110,7 +118,17 @@ def score_area(
         and not intersect([(a, b)], wash_spans)
     ]
     every_name = sorted(span for spans in named.values() for span in spans)
-    mistaken = [v for v in short if intersect([v], every_name)]
+    # Mistaken if it began naming a wash during the visit. Still saying
+    # "showering" from the wash before is that wash's lag, not this visit's
+    # mistake.
+    mistaken = [
+        v
+        for v in short
+        if any(
+            v[0] <= n_a < v[1] and min(n_b, v[1]) - n_a >= MIN_NAMED
+            for n_a, n_b in every_name
+        )
+    ]
     return WashScore(
         area=name,
         washes=total,
@@ -118,8 +136,8 @@ def score_area(
         missed=total - detected,
         detect_lag_median=statistics.median(lags) if lags else None,
         visits=len(short),
-        named=len(mistaken),
-        named_share=len(mistaken) / len(short) if short else None,
+        mistaken=len(mistaken),
+        mistaken_share=len(mistaken) / len(short) if short else None,
     )
 
 
@@ -148,7 +166,12 @@ def score_instance(
     if not recorder.is_file():
         raise FileNotFoundError(recorder)
     now = datetime.now(UTC)
-    changes = score.read_changes(recorder, [entity_for(slug) for slug, _ in areas])
+    entities = [entity_for(slug) for slug, _ in areas]
+    changes = score.read_changes(recorder, entities)
+    known_by_entity = {
+        entity: known
+        for entity, (_on, known) in score.read_states(recorder, entities).items()
+    }
     scores: list[WashScore] = []
     for slug, name in areas:
         washes = {
@@ -163,7 +186,8 @@ def score_instance(
             continue  # nothing recorded: not scored, rather than all missed
         # Only from when the entity first had a state.
         covered = intersect(
-            truth.covered, [(history[0][0], datetime.max.replace(tzinfo=UTC))]
+            intersect(truth.covered, known_by_entity.get(entity_for(slug), [])),
+            [(history[0][0], datetime.max.replace(tzinfo=UTC))],
         )
         if last_hours and covered:
             since = covered[-1][1] - timedelta(hours=last_hours)
@@ -184,16 +208,16 @@ def score_instance(
 def format_scores(scores: Sequence[WashScore]) -> str:
     """A table of scores, one row per area."""
     header = (
-        f"{'area':<16}{'washes':>7}{'named':>7}{'missed':>7}{'delay':>8}"
+        f"{'area':<16}{'washes':>7}{'detected':>9}{'missed':>7}{'delay':>8}"
         f"{'visits':>8}{'mistaken':>9}{'share':>8}"
     )
     lines = [header, "-" * len(header)]
     for s in scores:
         delay = "-" if s.detect_lag_median is None else f"{s.detect_lag_median:.0f}s"
-        share = "-" if s.named_share is None else f"{s.named_share:.0%}"
+        share = "-" if s.mistaken_share is None else f"{s.mistaken_share:.0%}"
         lines.append(
-            f"{s.area:<16}{s.washes:>7}{s.detected:>7}{s.missed:>7}{delay:>8}"
-            f"{s.visits:>8}{s.named:>9}{share:>8}"
+            f"{s.area:<16}{s.washes:>7}{s.detected:>9}{s.missed:>7}{delay:>8}"
+            f"{s.visits:>8}{s.mistaken:>9}{share:>8}"
         )
     return "\n".join(lines)
 

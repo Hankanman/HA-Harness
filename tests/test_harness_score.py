@@ -94,6 +94,77 @@ class TestScoreArea:
         assert result.recall == 0.0
 
 
+class TestHonestMeasures:
+    """Numbers that mean what they say: no zeros for what can't be measured."""
+
+    def test_p90_is_the_nearest_rank_not_the_maximum_of_a_small_sample(self) -> None:
+        # Ten visits, each cleared one more minute late than the last.
+        truth = [_span(i * 30, i * 30 + 10) for i in range(10)]
+        status = [_span(i * 30, i * 30 + 10 + (i + 1)) for i in range(10)]
+        result = score.score_area("Kitchen", truth, status, [_span(0, 400)])
+
+        # Nearest rank: the 9th of 10 (9 minutes), not the 10th (10).
+        assert result.clear_lag_p90 == 9 * 60.0
+        assert result.clear_lag_median == 5.5 * 60.0
+
+    def test_arriving_in_a_room_already_shown_occupied_is_not_a_detection(
+        self,
+    ) -> None:
+        # On since before the visit: nothing to detect, so no 0 s to average in.
+        result = score.score_area(
+            "Kitchen", [_span(10, 40)], [_span(0, 60)], [_span(0, 240)]
+        )
+        assert result.detect_lag_median is None
+
+    def test_an_on_after_the_visit_is_not_credited_to_it(self) -> None:
+        # Never noticed the visit; a later, unrelated on an hour on is not its
+        # detection.
+        result = score.score_area(
+            "Kitchen", [_span(10, 20)], [_span(100, 120)], [_span(0, 240)]
+        )
+        assert result.detect_lag_median is None
+        assert result.recall == 0.0
+
+    def test_coming_on_at_the_moment_they_arrive_is_a_lag_of_zero(self) -> None:
+        result = score.score_area(
+            "Kitchen", [_span(10, 40)], [_span(10, 40)], [_span(0, 240)]
+        )
+        assert result.detect_lag_median == 0.0
+
+    def test_off_before_they_left_is_a_false_clear_not_a_clear_lag(self) -> None:
+        # The entity went off at 30, ten minutes before they left at 40.
+        result = score.score_area(
+            "Kitchen", [_span(10, 40)], [_span(10, 30)], [_span(0, 240)]
+        )
+        assert result.clear_lag_median is None
+        assert result.false_clears == 1
+
+    def test_an_area_never_occupied_has_no_recall(self) -> None:
+        result = score.score_area("Loft", [], [_span(10, 20)], [_span(0, 240)])
+        assert result.recall is None
+        assert result.precision == 0.0, "it said occupied, and nobody was"
+
+    def test_an_entity_that_never_said_occupied_has_no_precision(self) -> None:
+        result = score.score_area("Loft", [_span(10, 40)], [], [_span(0, 240)])
+        assert result.precision is None
+        assert result.recall == 0.0
+
+    def test_undefined_measures_print_as_dashes_and_serialise_as_null(self) -> None:
+        result = score.score_area("Loft", [], [], [_span(0, 240)])
+        row = [
+            line
+            for line in score.format_scores([result]).splitlines()
+            if "Loft" in line
+        ]
+        assert row and "0.0%" not in row[0].split("Loft", 1)[1][:30]
+        assert '"recall": null' in score.scores_json([result])
+        assert '"precision": null' in score.scores_json([result])
+
+    def test_nothing_scored_has_no_accuracy(self) -> None:
+        result = score.score_area("Loft", [], [], [])
+        assert result.accuracy is None
+
+
 class TestTruth:
     @pytest.mark.parametrize("fragment", [b'{"window": [', b'{"area": "\xc3'])
     def test_interrupted_write(self, tmp_path, fragment, caplog) -> None:
@@ -211,6 +282,31 @@ class TestInstance:
         assert result.detect_lag_median == 60.0
         assert result.clear_lag_median == 180.0
         assert "Kitchen" in score.format_scores([result])
+
+    def test_an_entity_with_no_history_is_reported_not_scored_as_zeros(
+        self, tmp_path
+    ) -> None:
+        log = score.TruthLog(tmp_path / score.TRUTH_FILE, reset=True)
+        log.window(_at(0), _at(120))
+        log("Kitchen", _at(10), _at(40))
+        log("Study", _at(10), _at(40))
+        log.gap(_at(120), _at(100_000))
+        _recorder(
+            tmp_path / "home-assistant_v2.db",
+            [("binary_sensor.kitchen_occupied", "on", _at(10))],
+        )
+        entity_for = score.entity_template("binary_sensor.{area}_occupied")
+        missing: list[str] = []
+
+        found = score.score_instance(
+            tmp_path,
+            [("kitchen", "Kitchen"), ("study", "Study")],
+            entity_for,
+            missing=missing,
+        )
+
+        assert [s.area for s in found] == ["Kitchen"]
+        assert missing == ["binary_sensor.study_occupied"]
 
     def test_lost_recorder_writes_are_reported(self, tmp_path) -> None:
         """Truth to 10 h, newest recorder row at 2 h: 8 h lost."""
