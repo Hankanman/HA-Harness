@@ -806,6 +806,60 @@ class TestSimulation:
                 "on" if _at(people[person.slug], seam).home else "off"
             )
 
+    def test_the_household_follows_its_own_seed_not_the_windows(self) -> None:
+        # The build's backfill, the live simulation and a restore's catch-up
+        # draw sensor noise from different seeds but must live the same
+        # people: who is away, the rota, the routine.
+        start = TERM_MONDAY.astimezone(UTC) + timedelta(hours=9, minutes=30)
+        knobs = {
+            mock_config.person_knob(person) for person in FAMILY.people if person.slug
+        }
+
+        def people_moves(seed: str, household_seed: str | None) -> list:
+            changes = simulate.plan(
+                get_profile("house"),
+                start=start,
+                hours=24,
+                time_zone=TZ_NAME,
+                seed=seed,
+                household_seed=household_seed,
+            )
+            return [(c.at, c.knob, c.state) for c in changes if c.knob in knobs]
+
+        assert people_moves("sensors-a", "lives") == people_moves("sensors-b", "lives")
+        assert people_moves("sensors-a", "lives") != people_moves("sensors-a", "other")
+        # Left out, the household's seed is the window's: what a build has
+        # always done, so existing builds still reproduce.
+        assert people_moves("lives", None) == people_moves("lives", "lives")
+
+    def test_endless_run_passes_the_household_seed_to_every_window(self) -> None:
+        start = TERM_MONDAY.astimezone(UTC)
+        profile = get_profile("house")
+        same = list(
+            simulate._windows(  # noqa: SLF001
+                profile,
+                start=start,
+                hours=48,
+                time_zone=TZ_NAME,
+                seed="a",
+                household_seed="lives",
+            )
+        )
+        other_sensors = list(
+            simulate._windows(  # noqa: SLF001
+                profile,
+                start=start,
+                hours=48,
+                time_zone=TZ_NAME,
+                seed="b",
+                household_seed="lives",
+            )
+        )
+        knobs = {mock_config.person_knob(p) for p in FAMILY.people}
+        assert [(c.at, c.state) for c in same if c.knob in knobs] == [
+            (c.at, c.state) for c in other_sensors if c.knob in knobs
+        ]
+
 
 def _couple(days: int, seed: str = "test") -> tuple[datetime, datetime, dict]:
     start = TERM_MONDAY.astimezone(UTC)

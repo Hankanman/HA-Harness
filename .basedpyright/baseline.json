@@ -206,7 +206,7 @@
                 "range": {
                     "startColumn": 4,
                     "endColumn": 5,
-                    "lineCount": 6
+                    "lineCount": 5
                 }
             },
             {
@@ -222,7 +222,15 @@
                 "range": {
                     "startColumn": 4,
                     "endColumn": 5,
-                    "lineCount": 10
+                    "lineCount": 6
+                }
+            },
+            {
+                "code": "reportUnusedCallResult",
+                "range": {
+                    "startColumn": 4,
+                    "endColumn": 5,
+                    "lineCount": 11
                 }
             }
         ],

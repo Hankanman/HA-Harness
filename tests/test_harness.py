@@ -842,6 +842,40 @@ class TestSimulate:
         assert mock_config.knob_entity(hallway, "door", 1) in first
         assert "input_number.mock_bedroom_temperature_1" in first
 
+    def test_run_lives_the_household_the_instance_was_built_with(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen: list[str | None] = []
+        real = simulate._windows  # noqa: SLF001
+
+        def spy(*args, household_seed=None, **kwargs):
+            seen.append(household_seed)
+            return real(*args, household_seed=household_seed, **kwargs)
+
+        monkeypatch.setattr(simulate, "_windows", spy)
+
+        def run(meta: dict, **kwargs) -> None:
+            instance = Mock()
+            instance.profile = get_profile("minimal")
+            instance.meta = {"time_zone": "UTC", **meta}
+            simulate.run(
+                instance,
+                hours=1,
+                speed=3600,
+                seed="fresh",
+                log=lambda _line: None,
+                client=FakeClient(),  # type: ignore[arg-type]
+                sleep=lambda _s: None,
+                **kwargs,
+            )
+
+        run({"seed": 1234})
+        run({"seed": 1234}, household_seed="explicit")
+        run({})
+        # The build's seed by default (it is an int in the record), what was
+        # asked for when given, the run's own for an instance with no record.
+        assert seen == ["1234", "explicit", "fresh"]
+
     def test_run_replays_the_plan_against_the_helpers(self) -> None:
         instance = Mock()
         instance.profile = get_profile("minimal")
