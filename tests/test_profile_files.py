@@ -217,3 +217,231 @@ def test_a_part_of_the_harness_needs_no_source() -> None:
     args = argparse.Namespace(integrations=["backfill", "devices"])
     chosen = chosen_integrations(args, available)
     assert [plugin.name for plugin, _ in chosen] == ["backfill", "devices"]
+
+
+# -- input the loader has to turn into a located message ----------------------
+
+PETS = """
+rooms:
+  den:
+    purpose: sleeping
+    sensors: {motion: 1}
+  hall:
+    purpose: passageway
+    sensors: {motion: 1}
+people:
+  - id: sam
+    name: Sam
+    bedroom: den
+    routine:
+      - wake: "07:00"
+        bed: "23:00"
+pets:
+  - {id: rex, name: Rex, bedroom: den, follows: [sam]}
+"""
+
+
+def _house(
+    body: str = "", *, head: str = "name: tiny\ndescription: A tiny house\n"
+) -> str:
+    return head + body
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        # Raw ValueError / TypeError before.
+        ({"purpose: sleeping": "purpose: sleeping\n    damp: wet"}, "rooms.den.damp"),
+        (
+            {"bedroom: den": "bedroom: den\n    age: forty"},
+            r"people\[0\]\.age: a whole number",
+        ),
+        (
+            {"purpose: sleeping": "purpose: sleeping\n    devices: [[motion:x]]"},
+            "rooms.den.devices",
+        ),
+        (
+            {"purpose: sleeping": "purpose: sleeping\n    devices: nope"},
+            "rooms.den.devices: a list of groups",
+        ),
+        (
+            {
+                "purpose: sleeping": "purpose: sleeping\n"
+                "    faults: [{sensor: motion, index: lots, kind: stuck}]"
+            },
+            "faults\\[0\\].index: a whole number",
+        ),
+        (
+            {"purpose: sleeping": "purpose: sleeping\n    adjacent: den"},
+            "rooms.den.adjacent: a list of room names",
+        ),
+        # Loads, then fails in the simulation, before.
+        (
+            {
+                "purpose: sleeping": "purpose: sleeping\n"
+                "    faults: [{sensor: motion, index: 3, kind: stuck}]"
+            },
+            "index: the room has 1 motion sensor",
+        ),
+        (
+            {"purpose: sleeping": "purpose: sleeping\n    adjacent: [den]"},
+            "a room isn't next to itself",
+        ),
+        (
+            {"purpose: sleeping": "purpose: sleeping\n    wifi_covers: [attic]"},
+            "wifi_covers: no room 'attic'",
+        ),
+        (
+            {"bedroom: den": "bedroom: den\n    weights: {den: 0}"},
+            "the weights can't all be zero",
+        ),
+        # Accepted silently, before.
+        ({"den:\n": "Living Room:\n"}, "lower-case letters, digits and _"),
+        (
+            {"purpose: sleeping": "purpose: sleeping\n    entrance: 'false'"},
+            "rooms.den.entrance: true or false",
+        ),
+        (
+            {"bedroom: den": "bedroom: den\n    phone: 'no'"},
+            r"people\[0\]\.phone: true or false",
+        ),
+        (
+            {"bedroom: den": "bedroom: den\n    does_laundry: 'false'"},
+            r"people\[0\]\.does_laundry: true or false",
+        ),
+        (
+            {'bed: "23:00"': 'bed: "23:00"\n        let: {wake: "07:00"}'},
+            "set by their own keys",
+        ),
+    ],
+)
+def test_input_the_loader_used_to_drop_or_crash_on(
+    changes: dict[str, str], message: str
+) -> None:
+    with pytest.raises(ProfileError, match=message):
+        load_text(_small(**changes), "mine.yaml")
+
+
+def test_a_key_given_twice_is_refused_naming_the_line() -> None:
+    text = _small(**{'bed: "23:00"': 'bed: "23:00"\n        bed: "22:00"'})
+    with pytest.raises(ProfileError, match=r"'bed' is given twice \(line \d+\)"):
+        load_text(text, "mine.yaml")
+
+
+def test_a_room_given_twice_is_refused() -> None:
+    text = _small(
+        **{
+            "people:": "  den:\n    purpose: sleeping\n    sensors: {motion: 1}\npeople:"
+        }
+    )
+    with pytest.raises(ProfileError, match="'den' is given twice"):
+        load_text(text, "mine.yaml")
+
+
+WEEK = """
+week:
+  trip: {pick: [sat, sun], count: {1: 1}}
+"""
+
+
+@pytest.mark.parametrize(
+    ("week", "message"),
+    [
+        ("trip: {pick: [sat, sun], count: {one: 1}}", "how many is a whole number"),
+        ("trip: {pick: [sat, sun], count: {1: heavy}}", "a weight of 0 or more"),
+        ("trip: {pick: [sat, sun], count: {1: 0}}", "weights can't all be zero"),
+        ("trip: {pick: [sat, sun], count: {1: -1}}", "a weight of 0 or more"),
+    ],
+)
+def test_week_counts_are_checked(week: str, message: str) -> None:
+    text = _small() + "week:\n  " + week + "\n"
+    with pytest.raises(ProfileError, match=message):
+        load_text(text, "mine.yaml")
+
+
+def test_a_week_condition_that_is_not_a_name_is_located() -> None:
+    text = _small(
+        **{'- wake: "07:00 ±10m"': '- when: {week: 5}\n        wake: "07:00 ±10m"'}
+    )
+    with pytest.raises(
+        ProfileError, match=r"routine\[0\].when.week: the name of a week"
+    ):
+        load_text(text, "mine.yaml")
+
+
+def test_a_stay_in_a_list_of_rooms_is_located_not_a_traceback() -> None:
+    text = _small(
+        **{
+            'bed: "23:00"': 'bed: "23:00"\n        stays: [{room: [den], label: x, from: "08:00", for: 1h}]'
+        }
+    )
+    with pytest.raises(ProfileError, match=r"stays\[0\].room: no room"):
+        load_text(text, "mine.yaml")
+
+
+def test_with_pets_is_a_real_boolean() -> None:
+    text = _small(
+        **{
+            'bed: "23:00"': 'bed: "23:00"\n        out: [{label: walk, from: "08:00", until: "09:00", with_pets: "false"}]'
+        }
+    )
+    with pytest.raises(ProfileError, match="with_pets: true or false"):
+        load_text(text, "mine.yaml")
+
+
+@pytest.mark.parametrize(
+    ("pets", "message"),
+    [
+        ("{id: rex, name: Rex, bedroom: den, follows: [rex]}", "can't follow itself"),
+        (
+            "{id: rex, name: Rex, bedroom: den, follows: [tom]}",
+            "a pet listed after it",
+        ),
+        ("{id: rex, name: Rex, bedroom: den, follows: [nobody]}", "isn't anyone's id"),
+    ],
+)
+def test_a_pet_follows_only_people_and_earlier_pets(pets: str, message: str) -> None:
+    text = PETS.replace(
+        "  - {id: rex, name: Rex, bedroom: den, follows: [sam]}",
+        f"  - {pets}\n  - {{id: tom, name: Tom, bedroom: den, follows: [sam]}}",
+    )
+    with pytest.raises(ProfileError, match=message):
+        load_text(_house(text), "mine.yaml")
+
+
+def test_a_pet_may_follow_an_earlier_pet() -> None:
+    text = PETS + "  - {id: tom, name: Tom, bedroom: den, follows: [rex]}\n"
+    profile = load_text(_house(text), "mine.yaml")
+    assert [p.slug for p in profile.household.pets] == ["rex", "tom"]  # type: ignore[union-attr]
+
+
+def test_a_shape_the_checks_missed_still_names_the_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from harness.house import loader  # noqa: PLC0415
+
+    def explode(_data: object) -> None:
+        raise TypeError("something unexpected")
+
+    monkeypatch.setattr(loader, "_profile", explode)
+    with pytest.raises(ProfileError, match=r"^mine\.yaml: can't be used \(TypeError"):
+        load_text(SMALL, "mine.yaml")
+
+
+def test_a_profile_file_is_found_whatever_the_case_of_its_extension(tmp_path) -> None:
+    (tmp_path / "Mine.YAML").write_text(SMALL, encoding="utf-8")
+    assert list(load_directory(tmp_path)) == ["small"]
+
+
+def test_the_duplicate_id_reported_is_always_the_same_one() -> None:
+    people = (
+        "  - {id: b, name: B, bedroom: den, routine: [{wake: '07:00', bed: '23:00'}]}\n"
+        "  - {id: a, name: A, bedroom: den, routine: [{wake: '07:00', bed: '23:00'}]}\n"
+    )
+    text = _small() + people + people
+    messages = set()
+    for _ in range(5):
+        with pytest.raises(ProfileError) as stopped:
+            load_text(text, "mine.yaml")
+        messages.add(str(stopped.value))
+    assert messages == {"mine.yaml: the id 'a' is used more than once"}

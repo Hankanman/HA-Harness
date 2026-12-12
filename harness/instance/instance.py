@@ -150,7 +150,7 @@ class Instance(Installed):
         if (
             profile is not None
             and profile_name
-            and profile_name.endswith((".yaml", ".yml"))
+            and profile_name.lower().endswith((".yaml", ".yml"))
         ):
             # Built from a file: keep a copy, so the instance never needs it again.
             _ = shutil.copyfile(profile_name, path / PROFILE_FILE)

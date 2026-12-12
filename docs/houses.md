@@ -18,9 +18,17 @@ harness new --profile mine                        # profiles/mine.yaml in the pr
 otherwise. The houses on offer are:
 
 1. the four bundled with the harness (below);
-2. every `.yaml` and `.yml` file in a `profiles/` folder of the directory you
-   run the harness from, offered by the `name:` inside it;
+2. every `.yaml` and `.yml` file (in any case) in a `profiles/` folder of the
+   directory you run the harness from, offered by the `name:` inside it;
 3. any a [plugin](plugins.md) adds.
+
+The loader checks a file as it reads it and says where the fault is
+(`people[0].age: a whole number from 0 (got 'forty')`). It refuses a key given
+twice (YAML would let the second win silently), a `true`/`false` written as
+text (`'false'` is not false), weights that are all zero, a fault's `index`
+past the room's sensors, `adjacent` or `wifi_covers` naming a room that isn't
+there (or the room itself), a `let` that shadows `wake` or `bed`, and a pet
+that follows itself or a pet listed after it.
 
 A name can't be offered twice. A file in `profiles/` that fails to load, or
 reuses a name, is named in a warning on stderr and left out; the other files
@@ -101,8 +109,9 @@ residents.
 ### Rooms
 
 The key is the room's slug. It becomes the area's id and the start of every
-entity id in it (`binary_sensor.<slug>_motion_1`), so keep it to lower-case
-letters, digits and `_`.
+entity id in it (`binary_sensor.<slug>_motion_1`), so it must be lower-case
+letters, digits and `_`, starting with a letter (`living_room`, not
+`Living Room`).
 
 | Key | Default | Meaning |
 | --- | --- | --- |
