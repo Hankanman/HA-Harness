@@ -24,6 +24,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+import io
 import json
 import logging
 from pathlib import Path
@@ -144,7 +145,8 @@ def read_truth(path: Path) -> Truth:
     covered: list[Span] = []
     occupied: dict[str, list[Span]] = {}
     activities: dict[tuple[str, str], list[Span]] = {}
-    for line in path.read_bytes().splitlines(keepends=True):
+    # Only LF delimits records. A bare CR must not look like an unfinished tail.
+    for line in io.BytesIO(path.read_bytes()):
         if not line.strip():
             continue
         try:

@@ -117,9 +117,10 @@ class TestTruth:
         score.TruthLog(path).window(*_span(20, 30))
         assert score.read_truth(path).covered == [_span(0, 10), _span(20, 30)]
 
-    def test_complete_bad_line_is_not_silently_dropped(self, tmp_path) -> None:
+    @pytest.mark.parametrize("data", [b"{bad}\n", b"{bad}\r{}\n"])
+    def test_complete_bad_line_is_not_silently_dropped(self, tmp_path, data) -> None:
         path = tmp_path / score.TRUTH_FILE
-        path.write_bytes(b"{bad}\n")
+        path.write_bytes(data)
         with pytest.raises(ValueError):
             score.read_truth(path)
 
