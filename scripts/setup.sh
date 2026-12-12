@@ -466,9 +466,11 @@ sync_environment() {
     if [ -d .venv ]; then
       ok "virtual environment present (.venv)"
     else
-      warn "no virtual environment yet (run this script without --check to create it)"
+      # need records the gap and returns 1; || true keeps set -e from leaving
+      # before the summary prints, and the return below reports all-clear.
+      need "the virtual environment (.venv)" "Run scripts/setup.sh to create it" || true
     fi
-    return
+    return 0
   fi
   if [ -d .venv ]; then
     info ".venv exists; bringing it up to date."
@@ -482,8 +484,14 @@ sync_environment() {
   fi
   ok "dependencies installed into .venv"
   if [ -d .git ] || [ -f .git ]; then
-    uv run --no-sync pre-commit install >/dev/null &&
-      ok "pre-commit hooks installed (ruff on every commit)"
+    # Installing hooks changes the repository's .git, so it asks like every
+    # other install here does.
+    if ask "Install the pre-commit hooks (ruff on every commit)?"; then
+      uv run --no-sync pre-commit install >/dev/null &&
+        ok "pre-commit hooks installed (ruff on every commit)"
+    else
+      info "Skipped; install them any time with: uv run pre-commit install"
+    fi
   fi
 }
 

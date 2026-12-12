@@ -234,7 +234,8 @@ class TestDevices:
     """What the household's phones and sleep trackers report."""
 
     @pytest.fixture(scope="class")
-    def window(self) -> dict:
+    @classmethod
+    def window(cls) -> dict:
         start = TERM_MONDAY.astimezone(UTC)
         return {
             "start": start,
@@ -313,7 +314,8 @@ class TestDevices:
 
 class TestSensors:
     @pytest.fixture(scope="class")
-    def generated(self) -> dict[str, history.AreaHistory]:
+    @classmethod
+    def generated(cls) -> dict[str, history.AreaHistory]:
         return history.generate(
             get_profile("family"),
             days=7,
@@ -637,7 +639,8 @@ class TestRealHomeEdges:
         assert by_id["bathroom"] == "first_floor"
 
     @pytest.fixture(scope="class")
-    def showcase(self) -> dict[str, history.AreaHistory]:
+    @classmethod
+    def showcase(cls) -> dict[str, history.AreaHistory]:
         return history.generate(
             get_profile("showcase"),
             days=10,

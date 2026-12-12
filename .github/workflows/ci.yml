@@ -1,9 +1,16 @@
 name: CI
 
+# Note: commits made with the workflow's GITHUB_TOKEN (the Bump workflow's)
+# do not trigger this workflow. The Bump workflow runs scripts/check.sh on
+# exactly what it is about to commit, so what it pushes is covered.
+
 on:
   push:
     branches: [main]
   pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -13,8 +20,22 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.14"
+      # The strict gate first: the lock must be in step with pyproject.toml,
+      # which check.sh's own `uv lock` would quietly bring into step.
       - run: uv sync --locked
-      - run: uv run ruff check .
-      - run: uv run ruff format --check .
-      - run: uv run basedpyright
-      - run: uv run pytest -q
+      # Everything the Bump and Release workflows run: ruff, basedpyright,
+      # the tests, a real boot of a bare instance, and the build. Running the
+      # script rather than repeating its steps keeps CI from drifting away
+      # from what release verifies.
+      - run: scripts/check.sh
+      # The published artifact itself: install the wheel into a clean
+      # environment and run it. This is how a wheel missing its data files
+      # or entry points would be caught before it ships (the uvx ha-harness
+      # problem), not at a user's install.
+      - name: Install the wheel and run it
+        run: |
+          uv venv /tmp/wheel-smoke
+          uv pip install --python /tmp/wheel-smoke dist/ha_harness-*.whl
+          /tmp/wheel-smoke/bin/harness --help >/dev/null
+          /tmp/wheel-smoke/bin/harness profiles
+          /tmp/wheel-smoke/bin/harness plugins

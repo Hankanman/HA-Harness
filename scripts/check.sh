@@ -6,6 +6,7 @@ set -euo pipefail
 uv lock
 uv sync --locked
 uv run ruff check .
+uv run ruff format --check .
 uv run basedpyright
 uv run pytest -q
 # The unit tests never start Home Assistant: boot a bare house, which fails if

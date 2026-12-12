@@ -10,10 +10,11 @@ scripts/setup.sh
 `scripts/setup.sh` needs only bash and curl or wget. It checks for uv, Python
 3.14.2+, a C++ compiler and 3 GB of free disk, offers to install whatever is
 missing (asking first), builds the locked environment with retries on network
-errors, checks that it works, installs the pre-commit hooks (ruff and
-ruff-format), then offers to open the terminal UI or a shell with the
-environment activated. It runs on Linux and macOS (Windows through WSL), with
-brew, apt-get, dnf, pacman, zypper or apk.
+errors, checks that it works, offers to install the pre-commit hooks (ruff and
+ruff-format) — which it skips with a reminder if you decline — then offers to
+open the terminal UI or a shell with the environment activated. It runs on
+Linux and macOS (Windows through WSL), with brew, apt-get, dnf, pacman, zypper
+or apk.
 
 | Option | Does |
 | --- | --- |
@@ -36,8 +37,11 @@ No test starts a real Home Assistant. `scripts/check.sh` does: it builds a bare
 instance (`new --name boot --with none --days 0 --detach --no-simulate`),
 checks its log for `No module named` (instances boot with `--skip-pip`, so a
 missing companion pin shows there), destroys it and runs `uv build`. CI runs
-the tests, ruff and basedpyright on every push to `main` and every pull request;
-`check.sh` runs in the bump and release workflows.
+`check.sh` in full — tests, lint, typecheck, boot and build — on every push to
+`main` and every pull request, then installs the built wheel into a clean
+environment and runs `harness --help`, `profiles` and `plugins` from it, so a
+packaging regression fails CI rather than at release time. The bump and release
+workflows run the same `check.sh`.
 
 basedpyright checks `harness/` only, not the tests. After fixing some baseline
 findings, shrink the baseline with `uv run basedpyright --writebaseline`.

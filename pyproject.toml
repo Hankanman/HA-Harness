@@ -67,6 +67,12 @@ dev = ["basedpyright==1.40.2", "pytest-cov", "pre-commit", "ruff==0.17.6"]
 [tool.hatch.build.targets.wheel]
 packages = ["harness"]
 
+# Only what building and testing the source needs: the package, its tests and
+# the readme its metadata names. Not the docs site, the workflows, the helper
+# scripts or the dotfiles — those travel with the repository, not the sdist.
+[tool.hatch.build.targets.sdist]
+include = ["harness", "tests", "README.md", "LICENSE"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
