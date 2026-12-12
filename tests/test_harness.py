@@ -17,7 +17,9 @@ import argparse
 from datetime import UTC, datetime, timedelta
 import io
 import json
+import os
 from pathlib import Path
+import signal
 import sqlite3
 import subprocess
 import tarfile
@@ -1017,6 +1019,40 @@ class TestSimulate:
         assert gaps[0][0] == window[0]
         assert gaps[0][1] < window[1]
         assert client.calls
+
+    def test_stopping_with_sigterm_closes_the_truth_like_ctrl_c(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # `harness stop` sends SIGTERM; without a handler the run is killed
+        # before it writes the gap that ends the truth, which then claims the
+        # rest of the planned day.
+        monkeypatch.setattr(simulate.dt_util, "utcnow", lambda: FIXED_END)
+        client = FakeClient()
+        instance = self._minimal()
+        instance.path = tmp_path
+        instance.client = lambda: client
+        handler_before = signal.getsignal(signal.SIGTERM)
+
+        def terminate(_seconds: float) -> None:
+            os.kill(os.getpid(), signal.SIGTERM)
+
+        lines: list[str] = []
+        simulate.run(
+            instance,
+            hours=1,
+            speed=1,
+            seed="t",
+            log=lines.append,
+            sleep=terminate,
+        )
+
+        assert "stopped" in lines
+        records = [
+            json.loads(line)
+            for line in (tmp_path / score.TRUTH_FILE).read_text().splitlines()
+        ]
+        assert [r for r in records if "gap" in r], "no closing gap was written"
+        assert signal.getsignal(signal.SIGTERM) is handler_before
 
     def test_a_second_replay_beside_the_companion_is_refused(
         self, tmp_path, monkeypatch: pytest.MonkeyPatch

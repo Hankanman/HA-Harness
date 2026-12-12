@@ -19,7 +19,10 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from itertools import pairwise
 import random
+import signal
+import threading
 import time
+from types import FrameType
 from zoneinfo import ZoneInfo
 
 from homeassistant.util import dt as dt_util
@@ -362,6 +365,11 @@ def _windows(
         window += 1
 
 
+def _stop_on_sigterm(_signum: int, _frame: FrameType | None) -> None:
+    """Treat SIGTERM like Ctrl-C, so ``run`` gets to close the truth's window."""
+    raise KeyboardInterrupt
+
+
 class _PauseSwitch:
     """Whether to simulate, read from the pause helper at most every few seconds."""
 
@@ -437,6 +445,14 @@ def run(
     # truth isn't what they show until a later write to them lands.
     failed: dict[str, datetime] = {}
     wall_start = clock()
+    # ``harness stop`` ends the companion with SIGTERM, which would skip the
+    # ``finally`` below and leave the truth claiming the rest of the planned
+    # day. Only the main thread can take a signal handler.
+    previous = (
+        signal.signal(signal.SIGTERM, _stop_on_sigterm)
+        if threading.current_thread() is threading.main_thread()
+        else None
+    )
     try:
         for change in _windows(
             instance.profile,
@@ -499,5 +515,7 @@ def run(
                 # A helper still wrong when playback ended: no truth since.
                 stopped = min(stopped, *failed.values())
             truth.gap(stopped, stopped + timedelta(days=3650))
+        if previous is not None:
+            _ = signal.signal(signal.SIGTERM, previous)
     log(f"applied {applied} sensor changes")
     return applied
