@@ -7,8 +7,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 import random
-from zoneinfo import ZoneInfo
 
+from ..spans import complement, merge
 from ..timeline import (  # noqa: F401
     ELSEWHERE,
     IN_BED,
@@ -20,11 +20,10 @@ from ..timeline import (  # noqa: F401
     UNLOADING,
     Lives,
     Segment,
+    anyone_home,
 )
-from .calendar import _week_trip
-from .days import _at
-from .people import DAY_START, Household, Person
-from .timelines import _whole_days
+from .people import Household, Person
+from .timelines import _whole_days, timelines
 
 # --- What the household's own devices report --------------------------------
 
@@ -211,6 +210,13 @@ def comings_and_goings(
     return result
 
 
+#: How long nobody lives in the house before the household calls it a holiday.
+VACATION_AFTER = timedelta(hours=24)
+#: Timelines are read this far either side of the window, so a trip that
+#: began before it (or ends after it) is seen whole.
+_VACATION_MARGIN = timedelta(days=5)
+
+
 def vacation_spans(
     household: Household,
     *,
@@ -219,22 +225,28 @@ def vacation_spans(
     time_zone: str,
     seed: int | str,
 ) -> list[tuple[datetime, datetime]]:
-    """When the household would set vacation mode: away for the weekend, all of them.
+    """When the household would set vacation mode: nobody who lives there is home.
 
-    Only weekends away the student comes on count; when they stay home the
-    house is not empty, and the family leaves vacation mode off.
+    Read off the generated lives rather than drawn separately, so it holds for
+    any house: a stretch of at least a day with no resident home, from the
+    moment the last one leaves to the moment the first returns. Visitors and
+    the pet don't count as someone home.
     """
-    tz = ZoneInfo(time_zone)
-    spans: list[tuple[datetime, datetime]] = []
-    day = (start.astimezone(tz) - timedelta(hours=DAY_START)).date() - timedelta(days=3)
-    last = (end.astimezone(tz) - timedelta(hours=DAY_START)).date()
-    while day <= last:
-        if day.weekday() == 4:
-            going, student_comes = _week_trip(seed, day)
-            if going and student_comes:
-                leave = _at(day, 17.5, tz)
-                back = _at(day + timedelta(days=2), 17.0, tz)
-                if back > start and leave < end:
-                    spans.append((max(leave, start), min(back, end)))
-        day += timedelta(days=1)
-    return spans
+    lo, hi = start - _VACATION_MARGIN, end + _VACATION_MARGIN
+    people = timelines(household, start=lo, end=hi, time_zone=time_zone, seed=seed)
+    residents = {p.slug for p in household.people}
+    home = merge(
+        anyone_home({slug: line for slug, line in people.items() if slug in residents})
+    )
+    away = complement(home, lo, hi)
+    return [
+        (max(a, start), min(b, end))
+        for a, b in away
+        if b - a >= VACATION_AFTER
+        # A stretch running into the margin may be a trip we only see part
+        # of: it is only a holiday once it is known to last a day.
+        and a > lo
+        and b < hi
+        and b > start
+        and a < end
+    ]

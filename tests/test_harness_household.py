@@ -216,6 +216,53 @@ class TestFamilyLife:
         napping = sum((s.end - s.start).total_seconds() for s in pet if s.asleep)
         assert napping > 0.4 * (end - start).total_seconds()
 
+    @pytest.mark.parametrize("seed", ["1234", "trips"])
+    def test_vacation_follows_the_people_of_any_house(self, seed: str) -> None:
+        # Read off the lives, so a house with no student, or with a different
+        # cast, gets it too, and never while a resident is home.
+        start = TERM_MONDAY.astimezone(UTC)
+        end = start + timedelta(days=200)
+        for house in (houses.COUPLE, FAMILY):
+            people = household.timelines(
+                house, start=start, end=end, time_zone=TZ_NAME, seed=seed
+            )
+            spans = household.vacation_spans(
+                house, start=start, end=end, time_zone=TZ_NAME, seed=seed
+            )
+            residents = {p.slug for p in house.people}
+            home = contract.anyone_home(
+                {slug: line for slug, line in people.items() if slug in residents}
+            )
+            for a, b in spans:
+                assert b - a >= timedelta(hours=24), (a, b)
+                assert not any(h_a < b and h_b > a for h_a, h_b in home), (a, b)
+        couple = household.vacation_spans(
+            houses.COUPLE, start=start, end=end, time_zone=TZ_NAME, seed="trips"
+        )
+        assert couple, "a couple that never goes away in 200 days"
+
+    def test_vacation_spans_agree_across_windows(self) -> None:
+        # A trip is the same one whichever window sees it, cut at its edges.
+        start = TERM_MONDAY.astimezone(UTC)
+        whole = household.vacation_spans(
+            houses.COUPLE,
+            start=start,
+            end=start + timedelta(days=120),
+            time_zone=TZ_NAME,
+            seed="trips",
+        )
+        assert whole
+        a, b = whole[0]
+        middle = a + (b - a) / 2
+        cut = household.vacation_spans(
+            houses.COUPLE,
+            start=middle,
+            end=middle + timedelta(hours=6),
+            time_zone=TZ_NAME,
+            seed="trips",
+        )
+        assert cut == [(middle, middle + timedelta(hours=6))]
+
     def test_vacation_mode_only_while_everyone_is_away(self) -> None:
         start = TERM_MONDAY.astimezone(UTC)
         end = start + timedelta(days=120)
