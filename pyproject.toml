@@ -58,6 +58,8 @@ Issues = "https://github.com/Hankanman/HA-Harness/issues"
 
 [project.scripts]
 harness = "harness.cli:main"
+# The package is ha-harness, so `uvx ha-harness` should find a command too.
+ha-harness = "harness.cli:main"
 
 [dependency-groups]
 dev = ["basedpyright==1.40.2", "pytest-cov", "pre-commit", "ruff==0.17.6"]
