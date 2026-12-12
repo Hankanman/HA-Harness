@@ -351,7 +351,9 @@ def blind_moves(
         return None
 
     moves: list[tuple[datetime, bool]] = []
-    day = start.astimezone(tz).date()
+    # Begin the day before, so what's open at ``start`` is whatever the last
+    # move before it left, by the room's own rule, not a guess at the hour.
+    day = start.astimezone(tz).date() - timedelta(days=1)
     last = end.astimezone(tz).date()
     while day <= last:
         rise, set_ = sun_times(day, tz)
@@ -368,9 +370,19 @@ def blind_moves(
             moves.append((closed, False))
         day += timedelta(days=1)
 
-    local = start.astimezone(tz)
-    rise, set_ = sun_times(local.date(), tz)
-    initially_open = rise <= start < set_ and local.hour >= 8
+    before = [opened for moment, opened in moves if moment < start]
+    if before:
+        initially_open = before[-1]
+    else:
+        # Nobody moved them the day before: open between the room's opening
+        # and closing times, as a room nobody is in all day would be left.
+        local = start.astimezone(tz).date()
+        rise, set_ = sun_times(local, tz)
+        opens = (
+            wall_time(local, 6, tz) if bedroom else max(wall_time(local, 6, tz), rise)
+        )
+        closes = max(wall_time(local, 19.5, tz), set_) if bedroom else set_
+        initially_open = opens <= start < closes
     return initially_open, [(m, o) for m, o in moves if start <= m < end]
 
 
