@@ -75,6 +75,7 @@ class HarnessApp(Actions):
         Binding("c", "score", "Score"),
         Binding("o", "open", "Open"),
         Binding("colon", "command", "Command"),
+        Binding("X", "cancel", "Cancel"),
         Binding("r", "refresh", "Refresh"),
         Binding("q", "quit", "Quit"),
         *(
@@ -252,4 +253,11 @@ class HarnessApp(Actions):
                 return row.state == "stopped"
             if action in {"stop", "restart", "open", "simulation"}:
                 return row.state == "running"
+        if action == "score":
+            # Needs an instance with a recorder to read.
+            return row is not None and row.state not in {"building", "broken"}
+        if action == "restore":
+            return bool(self.query_one("#snapshot-table", DataTable).row_count)
+        if action == "cancel":
+            return row is not None and row.name in self.busy
         return True

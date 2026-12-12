@@ -156,7 +156,13 @@ class Actions(Running):
 
         self.push_screen(
             PromptScreen(
-                f"Snapshot {row.name} as", value=row.name, placeholder="a label"
+                f"Snapshot {row.name} as",
+                value=row.name,
+                placeholder="a label",
+                taken=self._snapshot_labels(),
+                taken_message="a snapshot with that label exists; pick another",
+                valid=operations.NAME,
+                invalid_message="letters, digits, '.', '_' or '-' only",
             ),
             take,
         )
@@ -164,25 +170,32 @@ class Actions(Running):
     def action_simulation(self) -> None:
         """Turn the live simulation on or off for the highlighted instance."""
         if (row := self.row) and self.check_action("simulation", ()):
+            # Busy while it happens, so a start, stop or destroy can't run on
+            # the same instance at the same moment.
+            self.busy.add(row.name)
+            self.refresh_instances()
             self.set_simulation(row.name, row.path, not row.simulating)
 
     @work(thread=True, group="simulation")
     def set_simulation(self, name: str, path: Path, on: bool) -> None:
         """Start or stop the simulation companion (off the UI thread)."""
         try:
-            instance = Instance.load(path)
-            if on:
-                instance.start_simulator()
-            else:
-                instance.stop_simulator()
-        except (InstanceError, OSError, ValueError) as err:
-            self.call_from_thread(self.notify, f"{name}: {err}", severity="error")
-            return
-        self.call_from_thread(
-            self.notify, f"{name}: simulation {'on' if on else 'off'}"
-        )
-        self.call_from_thread(self.refresh_instances)
-        self.call_from_thread(self.show_active_tab)
+            try:
+                instance = Instance.load(path)
+                if on:
+                    _ = instance.start_simulator()
+                else:
+                    instance.stop_simulator()
+            except (InstanceError, OSError, ValueError) as err:
+                self.call_from_thread(self.notify, f"{name}: {err}", severity="error")
+                return
+            self.call_from_thread(
+                self.notify, f"{name}: simulation {'on' if on else 'off'}"
+            )
+        finally:
+            self.call_from_thread(self.busy.discard, name)
+            self.call_from_thread(self.refresh_instances)
+            self.call_from_thread(self.show_active_tab)
 
     def action_open(self) -> None:
         """Open the highlighted instance in the browser."""
@@ -202,11 +215,17 @@ class Actions(Running):
             except ValueError as err:
                 self.notify(f"can't read that command: {err}", severity="error")
                 return
+            if not argv:
+                return
+            if argv[0] == "tui":
+                self.notify("the terminal UI can't run inside itself", severity="error")
+                return
+            if (why := operations.never_ends(argv)) is not None:
+                self.notify(f"{why}; X cancels it", severity="warning")
             self.operate(
                 f"harness {argv[0]}",
                 argv,
-                subject=f"command:{argv[0]}",
-                tee="activity-log",
+                subject=operations.subject_of(argv, self.rows),
             )
 
         self.push_screen(
@@ -225,17 +244,30 @@ class Actions(Running):
 
         def leave(sure: bool | None) -> None:
             if sure:
+                # Cancelled and waited for, not abandoned: a command left
+                # with nobody reading its output dies on its next print.
+                self.notify("stopping what is running ...")
+                self.stop_children()
                 self.exit()
 
         self.push_screen(
             ConfirmScreen(
                 f"Still running: {', '.join(sorted(self.busy))}. Quit anyway? "
-                "Instances keep running; unfinished builds may be left half-made.",
+                "Quitting cancels them first (a build is left half-made, a "
+                "snapshot is stopped); instances keep running.",
                 yes="Quit",
                 danger=True,
             ),
             leave,
         )
+
+    def action_cancel(self) -> None:
+        """Cancel what is running on the highlighted instance."""
+        row = self.row
+        if row is None or not self.cancel(row.name):
+            self.notify("nothing running here to cancel", severity="warning")
+            return
+        self.notify(f"cancelling what is running on {row.name} ...")
 
     # -- buttons --------------------------------------------------------
 
@@ -251,6 +283,11 @@ class Actions(Running):
     def _snap_restore(self) -> None:
         self.action_restore()
 
+    def _snapshot_labels(self) -> set[str]:
+        """The labels of the snapshots there are."""
+        table = self.query_one("#snapshot-table", DataTable)
+        return {str(key.value) for key in table.rows}
+
     def action_restore(self) -> None:
         """Restore the highlighted snapshot into a new instance, asking its name."""
         self.action_tab("snapshots")
@@ -264,6 +301,8 @@ class Actions(Running):
         name = label
         while name in self.rows:
             name += "-2"
+        if not operations.NAME.fullmatch(name):
+            name = ""
 
         def restore(answer: str | None) -> None:
             if answer:
@@ -280,6 +319,8 @@ class Actions(Running):
                 value=name,
                 taken=set(self.rows),
                 taken_message="an instance with that name exists",
+                valid=operations.NAME,
+                invalid_message="letters, digits, '.', '_' or '-' only",
             ),
             restore,
         )

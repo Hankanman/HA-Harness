@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Sequence
+import re
 
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
@@ -115,6 +116,8 @@ class PromptScreen(ModalScreen[str | None]):
         placeholder: str = "",
         taken: Collection[str] = (),
         taken_message: str = "that name is taken",
+        valid: re.Pattern[str] | None = None,
+        invalid_message: str = "that isn't allowed",
     ) -> None:
         """Create the dialog.
 
@@ -124,6 +127,8 @@ class PromptScreen(ModalScreen[str | None]):
             placeholder: Shown while the field is empty.
             taken: Answers that are refused.
             taken_message: What to say when one of those is given.
+            valid: If given, an answer has to match all of it.
+            invalid_message: What to say when it doesn't.
         """
         super().__init__()
         self.title_text = title
@@ -131,6 +136,8 @@ class PromptScreen(ModalScreen[str | None]):
         self.placeholder = placeholder
         self.taken = set(taken)
         self.taken_message = taken_message
+        self.valid: re.Pattern[str] | None = valid
+        self.invalid_message: str = invalid_message
 
     def compose(self) -> ComposeResult:
         """Lay out the field and its buttons."""
@@ -151,6 +158,8 @@ class PromptScreen(ModalScreen[str | None]):
         text = self.query_one("#answer", Input).value.strip()
         if not text:
             self.query_one("#error", Label).update("enter something")
+        elif self.valid is not None and not self.valid.fullmatch(text):
+            self.query_one("#error", Label).update(self.invalid_message)
         elif text in self.taken:
             self.query_one("#error", Label).update(self.taken_message)
         else:
@@ -253,6 +262,9 @@ class NewScreen(ModalScreen[NewInstance | None]):
     def _form(self) -> NewInstance | None:
         """Read the form, showing what is wrong with it if anything."""
         days_text = self.query_one("#days", Input).value.strip()
+        if not days_text:
+            self.query_one("#error", Label).update("days: enter a number (0 for none)")
+            return None
         spec = NewInstance(
             name=self.query_one("#name", Input).value.strip(),
             profile=str(self.query_one("#profile", Select).value),

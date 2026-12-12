@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime
+import subprocess
+import time
 
 from rich.text import Text
 from textual import work
@@ -53,6 +55,7 @@ class Running(Views):
             self.notify(f"{subject} is busy", severity="warning")
             return
         self.busy.add(subject)
+        self.cancelled.discard(subject)
         if tee:
             self.query_one(f"#{tee}", RichLog).clear()
         self.refresh_instances()
@@ -66,18 +69,68 @@ class Running(Views):
         def log(line: str) -> None:
             self.call_from_thread(self.write_activity, line, tee)
 
-        ok = operations.run_steps(label, steps, log, cwd=self.cwd)
+        def started(process: subprocess.Popen[str]) -> None:
+            with self._process_lock:
+                self.processes[subject] = process
+            # Cancelled in the instant before it existed: end it now.
+            if subject in self.cancelled:
+                process.terminate()
+
+        try:
+            ok = operations.run_steps(label, steps, log, cwd=self.cwd, started=started)
+        finally:
+            with self._process_lock:
+                _ = self.processes.pop(subject, None)
         self.call_from_thread(self._finished, label, subject, ok)
 
     def _finished(self, label: str, subject: str, ok: bool) -> None:
         self.busy.discard(subject)
+        stopped = subject in self.cancelled
+        self.cancelled.discard(subject)
         self.notify(
-            f"{label}: {'done' if ok else 'failed, see Activity'}",
-            severity="information" if ok else "error",
+            f"{label}: cancelled"
+            if stopped
+            else f"{label}: {'done' if ok else 'failed, see Activity'}",
+            severity="information" if ok or stopped else "error",
         )
         self.refresh_instances()
         self.refresh_snapshots()
         self.show_active_tab()
+
+    def cancel(self, subject: str) -> bool:
+        """Ask a running operation to stop (SIGTERM, which the harness handles).
+
+        Returns:
+            Whether there was one to ask.
+        """
+        with self._process_lock:
+            process = self.processes.get(subject)
+        if subject not in self.busy:
+            return False
+        self.cancelled.add(subject)
+        if process is not None and process.poll() is None:
+            process.terminate()
+        return True
+
+    def stop_children(self, *, wait: float = 20.0) -> None:
+        """End every command still running, and wait for them.
+
+        Quitting leaves no child behind: one abandoned with no reader on its
+        output would die on its next print, part-way through whatever it was
+        doing. SIGTERM lets a start or a build stop cleanly; what is still
+        running after ``wait`` seconds is killed.
+        """
+        with self._process_lock:
+            running = [p for p in self.processes.values() if p.poll() is None]
+        for process in running:
+            process.terminate()
+        deadline = time.monotonic() + wait
+        for process in running:
+            try:
+                _ = process.wait(timeout=max(0.1, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                process.kill()
+                _ = process.wait()
 
     def write_activity(self, line: str, tee: str | None = None) -> None:
         """Add a line to the Activity tab (and a second log, if asked)."""

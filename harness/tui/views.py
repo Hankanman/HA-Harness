@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+import subprocess
+import threading
 from typing import Any
 
 from rich.text import Text
@@ -40,14 +42,19 @@ class Views(App[None]):
                 relative to its parent.
         """
         super().__init__()
-        self.root = root or Path("instances")
+        self.root = (root or Path("instances")).resolve()
         self.cwd = self.root.parent
         self.rows: dict[str, model.InstanceRow] = {}
         self.selected: str | None = None
         self.busy: set[str] = set()
+        # The command running for each busy subject, and those asked to stop.
+        self.processes: dict[str, subprocess.Popen[str]] = {}
+        self.cancelled: set[str] = set()
+        self._process_lock: threading.Lock = threading.Lock()
         self._followers: dict[str, model.LogFollower] = {}
         self._states: list[dict[str, Any]] = []
         self._states_for: str | None = None
+        self._snapshot_problems: list[str] = []
 
     # -- what is selected -----------------------------------------------
 
@@ -152,8 +159,17 @@ class Views(App[None]):
         else:
             try:
                 pairs = model.overview(Instance.load(row.path))
-            except (InstanceError, OSError, ValueError, KeyError) as err:
-                pairs = [("error", str(err))]
+            except (
+                InstanceError,
+                OSError,
+                ValueError,
+                KeyError,
+                TypeError,
+                AttributeError,
+            ) as err:
+                # A marker edited by hand into something odd is shown, not
+                # allowed to take the app down on every refresh.
+                pairs = [("error", f"can't read its notes: {err}")]
             out.append(f"{row.name}\n\n", style="bold")
             for label, value in pairs:
                 out.append(f"{label:<14}", style="dim")
@@ -161,13 +177,13 @@ class Views(App[None]):
         out.append("\nPlugins\n", style="bold")
         for name, plugin in self._plugins().items():
             out.append(f"{name:<14}", style="dim")
-            out.append(f"{plugin.title} ({plugin.domain})\n")
+            out.append(f"{plugins.plugin_label(plugin)}\n")
         self.query_one("#overview-text", Static).update(out)
 
     def _plugins(self) -> dict[str, plugins.Plugin]:
         """The plugins of the project the UI runs in."""
         try:
-            return plugins.available(self.cwd.resolve())
+            return plugins.available(self.cwd.resolve(), problems=[])
         except PluginError:
             return {}
 
@@ -276,11 +292,17 @@ class Views(App[None]):
         """List the snapshots on disk."""
         table = self.query_one("#snapshot-table", DataTable)
         table.clear()
+        problems: list[str] = []
         try:
-            found = snapshots.all_snapshots(self.cwd / snapshots.SNAPSHOT_DIR)
+            found = snapshots.all_snapshots(
+                self.cwd / snapshots.SNAPSHOT_DIR, problems=problems
+            )
         except (OSError, ValueError, KeyError) as err:
             self.notify(f"can't read the snapshots: {err}", severity="error")
             return
+        if problems and problems != self._snapshot_problems:
+            self.notify(f"left out: {'; '.join(problems)}", severity="warning")
+        self._snapshot_problems = problems
         for snapshot in found:
             until = snapshot.lived_until
             lived = f"{until.astimezone():%a %d %b %H:%M}" if until else "no history"
@@ -292,3 +314,5 @@ class Views(App[None]):
                 size,
                 key=snapshot.label,
             )
+        # `u` is greyed out until there is something to restore.
+        self.refresh_bindings()
