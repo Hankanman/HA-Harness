@@ -1,5 +1,8 @@
 # Plugins
 
+New to this? [Putting your integration in the harness](plugin-walkthrough.md)
+is a short, working walk-through; this page is the reference.
+
 The harness knows nothing about any particular integration. Any custom
 integration can be linked into an instance as it is
 (`--with path/to/custom_components/my_thing`) and set up through the UI. A

@@ -294,6 +294,8 @@ split-on-trailing-comma = false
 "harness/**" = ["T20", "S603", "S606", "TID252"]
 # A CI helper: stdout is how it hands the version to the workflow.
 "scripts/**" = ["T20", "INP001"]
+# A plugin kept in a loose file, loaded by path, is the point of the example.
+"examples/**" = ["INP001"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 25

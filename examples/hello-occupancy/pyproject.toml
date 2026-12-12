@@ -1,0 +1,6 @@
+# The harness reads this from the directory you run it in.
+[tool.harness]
+integrations = ["hello"]          # what `harness new` installs without --with
+
+[tool.harness.plugins]
+hello = "harness_plugin.py:plugin"   # name = "file.py:attribute", or "module:attribute"

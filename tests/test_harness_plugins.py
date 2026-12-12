@@ -8,8 +8,10 @@ from collections.abc import Iterator
 from http.client import HTTPMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
+import json
 from pathlib import Path
 import subprocess
+import sys
 import threading
 import urllib.request
 import zipfile
@@ -777,3 +779,86 @@ class TestHouseFromAPlugin:
             instance_module.InstanceError, match="vanished-house.*run the harness from"
         ):
             _ = instance_module.Instance.load(tmp_path / "inst").profile
+
+
+EXAMPLE = REPO_ROOT / "examples" / "hello-occupancy"
+
+
+class TestTheExample:
+    """The worked example in the plugin guide keeps working."""
+
+    def test_its_plugin_loads_through_its_own_pyproject(self) -> None:
+        found = plugins.available(EXAMPLE)
+        assert "hello" in found
+        assert found["hello"].name == "hello"
+        assert plugins.default_integrations(EXAMPLE) == ["hello"]
+        assert found["hello"].local_path(EXAMPLE) == (
+            EXAMPLE / "custom_components" / "hello_occupancy"
+        )
+
+    @pytest.mark.parametrize("profile", sorted(PROFILES))
+    def test_it_seeds_an_entry_for_every_bundled_house(
+        self, profile: str, tmp_path
+    ) -> None:
+        plugin = plugins.available(EXAMPLE)["hello"]
+        context = plugins.BuildContext(
+            config_dir=tmp_path,
+            profile=get_profile(profile),
+            code_dir=tmp_path / "custom_components",
+        )
+
+        configured = plugin.configure(context)
+
+        (entry,) = configured.entries
+        areas = entry["data"]["areas"]
+        assert all(motion for motion in areas.values())
+        assert all(
+            entity.startswith("binary_sensor.") and "_motion_" in entity
+            for motion in areas.values()
+            for entity in motion
+        )
+        assert (
+            plugin.occupancy_entity("kitchen") == "binary_sensor.kitchen_hello_occupied"
+        )
+
+    def test_the_integration_ships_what_home_assistant_needs(self) -> None:
+        code = EXAMPLE / "custom_components" / "hello_occupancy"
+        manifest = json.loads((code / "manifest.json").read_text())
+        assert manifest["domain"] == "hello_occupancy"
+        # An entry can't be set up without a flow, so the manifest says it has one.
+        assert manifest["config_flow"] is True
+        assert (code / "config_flow.py").is_file()
+
+
+class TestACheckoutWithItsOwnCustomComponents:
+    def test_a_namespace_package_gets_the_instances_code_first(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A checkout's ``custom_components`` has no ``__init__.py``.
+
+        That makes it a namespace package with a read-only path, and running
+        from one crashed the backfill (``no attribute 'insert'``).
+        """
+        from harness import backfill  # noqa: PLC0415
+
+        checkout = tmp_path / "checkout"
+        (checkout / "custom_components" / "mine").mkdir(parents=True)
+        instance = tmp_path / "inst"
+        (instance / "custom_components").mkdir(parents=True)
+        monkeypatch.syspath_prepend(str(checkout))
+        monkeypatch.delitem(sys.modules, "custom_components", raising=False)
+        try:
+            import custom_components  # noqa: PLC0415
+
+            assert not hasattr(custom_components.__path__, "insert")
+
+            backfill._use_instance_code(instance)  # noqa: SLF001
+
+            assert list(custom_components.__path__)[0] == str(
+                (instance / "custom_components").absolute()
+            )
+            assert str(checkout / "custom_components") in list(
+                custom_components.__path__
+            )
+        finally:
+            sys.modules.pop("custom_components", None)

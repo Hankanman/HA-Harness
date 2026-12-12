@@ -49,6 +49,7 @@ nav:
       - The simulated house: house-model.md
       - History: history.md
       - Scoring: scoring.md
+      - Putting your integration in: plugin-walkthrough.md
       - Plugins: plugins.md
   - Working on it:
       - Working on the harness: development.md
