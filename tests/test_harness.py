@@ -995,7 +995,14 @@ class TestSimulate:
         # asked for when given, the run's own for an instance with no record.
         assert seen == ["1234", "explicit", "fresh"]
 
-    def test_run_replays_the_plan_against_the_helpers(self) -> None:
+    def test_run_replays_the_plan_against_the_helpers(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The plan starts at the current time, and the minimal house does
+        # nothing between 02:00 and 17:00 (only its initial state is set), so
+        # the test would fail whenever it ran in those hours. Pin an evening.
+        evening = datetime(2026, 3, 15, 18, 0, tzinfo=UTC)
+        monkeypatch.setattr(simulate.dt_util, "utcnow", lambda: evening)
         instance = Mock()
         instance.profile = get_profile("minimal")
         instance.meta = {"time_zone": "UTC"}
