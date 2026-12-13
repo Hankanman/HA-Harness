@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 name = "ha-harness"
 # The harness's own YEAR.MONTH.PATCH, set by the release workflow; see
 # scripts/release.py. The Home Assistant it targets is the pin below.
-version = "2026.12.0"
+version = "2026.12.1"
 description = "Throwaway Home Assistant instances with a lived-in house, for integration developers"
 readme = "README.md"
 license = "MIT"

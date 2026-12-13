@@ -1191,7 +1191,7 @@ wheels = [
 
 [[package]]
 name = "ha-harness"
-version = "2026.12.0"
+version = "2026.12.1"
 source = { editable = "." }
 dependencies = [
     { name = "aiohasupervisor" },
