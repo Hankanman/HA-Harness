@@ -1,85 +1,138 @@
-# ha-harness
+# Home Assistant Testing and Simulation Harness
 
-Throwaway Home Assistant instances for integration developers: a house with
-mock devices in areas, a family living in it, their history lived through Home
-Assistant, and your integration watching.
+Throwaway Home Assistant instances with a lived-in house inside them: rooms full
+of mock sensors, a family moving through them on realistic routines, weeks of
+history already in the database, and real Home Assistant running the lot.
 
-## Install
+Point your integration at it and find out how it behaves in a house, not just in
+a unit test. The harness knows where everyone really was, so it can also **score**
+what your integration decided.
 
-Needs Python 3.14.2 or newer, as Home Assistant does. The easiest route is
-[uv](https://docs.astral.sh/uv/), which fetches the interpreter for you. The
-package is `ha-harness`; the command it installs is `harness`:
+![The terminal UI, with a running family instance](https://raw.githubusercontent.com/Hankanman/HA-Harness/main/docs/images/tui/overview.png)
+
+## Who it is for
+
+- **Integration developers.** Test against believable data and many different
+  houses, repeat a run exactly, and compare two versions of your integration on
+  the same history.
+- **Anyone who wants a realistic Home Assistant to poke at** (dashboards,
+  automations, blueprints) without wiring up devices. Nothing here touches your
+  real installation.
+
+## Quick start
+
+You need [uv](https://docs.astral.sh/uv/) and a C++ compiler (Debian/Ubuntu:
+`build-essential`; Fedora: `gcc-c++`; macOS: `xcode-select --install`). uv fetches
+Python 3.14 for you. Nothing else to install: `uvx` runs the harness straight from
+PyPI.
+
+### Just look around
 
 ```bash
-uv tool install ha-harness                 # or: pipx install ha-harness
-harness profiles
-harness new                                # plain Home Assistant, started
-harness new --profile family               # a house, 14 days of history
-harness new --profile ./my-house.yaml      # or a house described in YAML
-harness new --with aod@latest              # a house with Area Occupancy Detection's newest release
-harness new --profile family --with custom_components/my_thing
+uvx ha-harness new --profile family     # build a house, live 14 days in it, start Home Assistant
+uvx ha-harness tui                      # a dashboard: logs, entities, snapshots, scores
 ```
 
-To run it without installing it: `uvx ha-harness profiles`.
+`new` prints the URL, the login (`dev` / `devpassword`) and a token. Open the URL
+and you have a family of five in a nine-room house, their phones, sleep trackers,
+doors, appliances, temperature and CO₂, and two weeks of history. A live
+simulation keeps them moving. `uvx ha-harness profiles` lists the houses;
+`uvx ha-harness new --profile ./my-house.yaml` builds one you describe in YAML.
 
-Writing an integration? `uvx ha-harness scaffold` asks a few questions and
-writes a working custom integration, already wired for the harness.
+When you are done: `uvx ha-harness destroy`.
 
-Instances are created under `instances/` in the directory you run from, so run
-it from your integration's repo.
+### Test an integration you have already written
 
-`harness tui` opens a terminal dashboard for them: build, start, stop,
-snapshot and score instances, and watch their logs and live entity states.
+From your integration's repository (the one with `custom_components/<domain>/`):
 
-![The terminal UI](https://raw.githubusercontent.com/Hankanman/HA-Harness/main/docs/images/tui/overview.png)
+```bash
+uvx ha-harness new --with custom_components/my_thing
+```
 
-The harness installs Home Assistant itself, so give it its own environment
-(`uv tool`, `uvx` or `pipx`) rather than `pip install` it into a project's
-virtualenv, where the pinned packages will clash with yours.
+It links your code into the instance (edit it, restart, see the change) and
+leaves you to add the integration in the UI. To have the harness configure it for
+you, and score it, give it a small plugin; the
+[walkthrough](https://haharness.dev/plugin-walkthrough/) takes ten minutes.
 
-Two of Home Assistant's voice dependencies (`pymicro-vad`, `pyspeex-noise`) have
-no prebuilt wheel for Python 3.14 yet, so installing needs a C++ compiler
-(Debian/Ubuntu: `build-essential`; Fedora: `gcc-c++`; macOS:
-`xcode-select --install`).
+Already shipping releases on GitHub? `--with my_thing@latest` downloads the newest.
 
-To work on the harness itself, clone it and run `scripts/setup.sh`. It checks
-for uv, Python 3.14.2+ and a compiler, offers to install whatever is missing
-(it asks first), builds the environment and checks that it works, then offers
-to open the terminal UI, or just a shell with the environment activated.
-`--check` only reports; `--yes` answers every question for you and never opens
-anything. Without activating, use `uv run harness`.
+### Start a new integration
 
-The [documentation](https://haharness.dev/)
-covers getting started, every command, the terminal UI, houses and the routine
-language, the simulated household and its sensors, backfill, snapshots, the
-live simulation, scoring and plugins.
+```bash
+uvx ha-harness scaffold                 # asks a few questions; Enter takes each default
+cd my-thing
+uvx ha-harness new --name demo --days 2
+uvx ha-harness score --name demo        # grade it against what really happened
+```
+
+`scaffold` writes a working custom integration with its harness plugin already
+wired: choose an `occupancy` start (it scores straight away) or a blank one,
+and optionally an options flow, tests, a GitHub Actions workflow and HACS files.
+[hello-occupancy](https://github.com/Hankanman/hello-occupancy) is a repository
+made this way, set up as a template.
+
+## What you get
+
+- **A house** of rooms with real device types (motion, mmWave, doors, windows,
+  appliances, temperature, humidity, CO₂, light level, media), on floors, as proper Home Assistant areas
+  and devices. Bundled houses, or your own in YAML.
+- **People** with their own routines and a shared week: school runs, shifts,
+  guests, a dog, holidays, clocks changing. Everything is a function of the seed
+  and the date, so a run is exactly repeatable.
+- **History lived through Home Assistant**, not faked in the database, so your
+  integration sees what it would see after weeks of running. Snapshot a lived-in
+  instance and restore it in seconds.
+- **Awkward sensors on purpose**: dropouts, stuck, flapping, sensors that lose
+  presence, a TV on a timer.
+- **Scoring**: accuracy, recall, precision, detection and clearing lag, phantom
+  occupancy, false clears, and how well an activity sensor named showers and baths.
+  Build two versions with the same `--seed` and `--until`, and compare.
+- **A terminal UI** to build, start, stop, snapshot and score instances and watch
+  logs and live entity states.
+
+## Good to know
+
+- Instances are created under `instances/` in the directory you run from, so run
+  it from your integration's repo.
+- The harness installs Home Assistant itself. Give it its own environment (`uvx`,
+  `uv tool install ha-harness` or `pipx`) rather than `pip install` it into a
+  project's virtualenv, where the pinned packages will clash with yours.
+- Instances listen on loopback only, with a fixed public login: don't expose one.
+- It is a developer tool. Plugins are ordinary Python run in the harness's
+  process, so only run it in a project you trust.
+
+## Documentation
+
+Everything is at **[haharness.dev](https://haharness.dev/)**:
+[getting started](https://haharness.dev/getting-started/),
+[every command](https://haharness.dev/commands/),
+[the terminal UI](https://haharness.dev/tui/),
+[houses and the routine language](https://haharness.dev/houses/),
+[the simulated household](https://haharness.dev/house-model/),
+[history and snapshots](https://haharness.dev/history/),
+[scoring](https://haharness.dev/scoring/) and
+[plugins](https://haharness.dev/plugins/).
 
 ## Home Assistant version
 
 `pyproject.toml` pins Home Assistant and the companion packages its bundled
-components need. Move them together.
+components need, and moves them together. A workflow checks every six hours for a
+new Home Assistant release that `pytest-homeassistant` also has, moves the pins,
+tests them and commits to `main`; if that fails it raises an issue and leaves the
+pins alone. Each release's notes say which Home Assistant it is for.
 
-A workflow (`.github/workflows/bump.yml`) checks every six hours for a Home
-Assistant release that `pytest-homeassistant` has too, moves the pins (and the
-companions they need, from that release's `requirements_all.txt`) with
-`scripts/bump.py`, tests them and commits them to `main`. If that fails it
-raises an issue and leaves the pins alone.
-
-## Releases
-
-Releases are `YEAR.MONTH.PATCH` on the harness's own schedule, so the number
-says nothing about Home Assistant; each release's notes say which it is for.
-To make one, run the Release workflow (`gh workflow run release.yml`): it
-numbers the release, tests it, tags it, releases it on GitHub and publishes it
-to PyPI.
-
-## Development
+## Working on the harness
 
 ```bash
-scripts/setup.sh        # once, on a fresh clone
+git clone https://github.com/Hankanman/HA-Harness && cd HA-Harness
+scripts/setup.sh        # checks for uv, Python 3.14.2+ and a compiler, offers to install what is missing
 uv run pytest
 uv run ruff check .
 uv run basedpyright     # only findings not in .basedpyright/baseline.json fail
 ```
 
-`harness/` must never import a specific integration; a test enforces it.
+`scripts/setup.sh --check` only reports; `--yes` answers every question and opens
+nothing. `harness/` must never import a specific integration; a test enforces
+it. Releases are `YEAR.MONTH.PATCH`: run the Release workflow
+(`gh workflow run release.yml`) and it numbers, tests, tags, releases and
+publishes. See [Working on the harness](https://haharness.dev/development/).
