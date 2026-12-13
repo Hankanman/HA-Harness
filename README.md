@@ -8,6 +8,19 @@ Point your integration at it and find out how it behaves in a house, not just in
 a unit test. The harness knows where everyone really was, so it can also **score**
 what your integration decided.
 
+## Building an integration? One line
+
+```bash
+uvx ha-harness scaffold
+```
+
+Asks a few questions (Enter takes each default) and writes a working custom
+integration, already wired for the harness: a config flow, a plugin, tests, CI
+and HACS files if you want them. Then `cd` in and run
+`uvx ha-harness new --name demo` to see it in a lived-in house, and
+`uvx ha-harness score --name demo` to grade it. Needs only
+[uv](https://docs.astral.sh/uv/) (and a C++ compiler); nothing to clone or install.
+
 ![The terminal UI, with a running family instance](https://raw.githubusercontent.com/Hankanman/HA-Harness/main/docs/images/tui/overview.png)
 
 ## Who it is for
