@@ -64,6 +64,9 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The notes are the commits since the last tag.
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           # The same interpreter check.sh locked under, so the resolution
@@ -105,8 +108,12 @@ jobs:
           # A draft until publish and assets have both succeeded: a failure
           # part-way must not leave a public release that isn't on PyPI.
           # publish-release makes it public at the end.
-          gh release create "$VERSION" --draft --title "$VERSION" \
-            --notes "For Home Assistant $homeassistant." --generate-notes
+          # Notes sorted from the commits since the last release: breaking
+          # changes first, then features, fixes and the rest.
+          previous=$(git describe --tags --abbrev=0 "$VERSION^")
+          GITHUB_REPOSITORY="${{ github.repository }}" python3 scripts/release_notes.py \
+            "$previous" "$VERSION" --home-assistant "$homeassistant" > notes.md
+          gh release create "$VERSION" --draft --title "$VERSION" --notes-file notes.md
 
   # Builds the tag `release` pushed, in a job that has installed nothing and
   # cannot write. What it uploads is the only thing published.

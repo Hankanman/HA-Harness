@@ -140,7 +140,12 @@ From `main` only. The workflow:
    `scripts/check.sh`, with read-only permissions;
 2. **release** commits `chore(release): X`, tags it and pushes both to `main`
    atomically, then creates the GitHub release **as a draft**, noting the
-   Home Assistant pin;
+   Home Assistant pin. Its notes are written by `scripts/release_notes.py` from
+   the conventional-commit messages since the last tag: breaking changes first (a
+   `!` before the colon, or a `BREAKING CHANGE:` line in the body, whose text is
+   shown), then features, fixes, documentation and maintenance. Write those
+   messages for the reader, and edit the draft before it is published if a
+   release deserves a summary;
 3. **build** builds the wheel and sdist from the tag and checks their names;
 4. **publish** uploads them to PyPI by trusted publishing, in the `pypi`
    environment;
