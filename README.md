@@ -131,7 +131,7 @@ Everything is at **[haharness.dev](https://haharness.dev/)**:
 `pyproject.toml` pins Home Assistant and the companion packages its bundled
 components need, and moves them together. A workflow checks every six hours for a
 new Home Assistant release that `pytest-homeassistant` also has, moves the pins,
-tests them and commits to `main`; if that fails it raises an issue and leaves the
+tests them and commits to `next`; if that fails it raises an issue and leaves the
 pins alone. Each release's notes say which Home Assistant it is for.
 
 ## Working on the harness

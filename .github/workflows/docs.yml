@@ -2,11 +2,11 @@ name: Docs
 
 # Builds the documentation site from docs/ and mkdocs.yml and publishes it to
 # GitHub Pages. Pull requests only build it (with --strict, so a broken link
-# fails); pushes to main also deploy it.
+# fails); pushes to next also build it, and pushes to main deploy it.
 
 on:
   push:
-    branches: [main]
+    branches: [main, next]
     paths: [docs/**, mkdocs.yml, .github/workflows/docs.yml]
   pull_request:
     paths: [docs/**, mkdocs.yml, .github/workflows/docs.yml]

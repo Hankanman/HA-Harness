@@ -38,7 +38,7 @@ instance (`new --name boot --with none --days 0 --detach --no-simulate`),
 checks its log for `No module named` (instances boot with `--skip-pip`, so a
 missing companion pin shows there), destroys it and runs `uv build`. CI runs
 `check.sh` in full — tests, lint, typecheck, boot and build — on every push to
-`main` and every pull request, then installs the built wheel into a clean
+`main`, `next` and every pull request, then installs the built wheel into a clean
 environment and runs `harness --help`, `profiles` and `plugins` from it, so a
 packaging regression fails CI rather than at release time. The bump and release
 workflows run the same `check.sh`.
@@ -116,12 +116,24 @@ demand) looks for a Home Assistant release that `pytest-homeassistant` has
 too. It moves `homeassistant` and `pytest-homeassistant` to it and every other
 `==` pin to what that release's `requirements_all.txt` says (`scripts/bump.py`;
 ranges such as Textual's are left alone), runs `scripts/check.sh`, and commits
-`chore(deps): Home Assistant X` to `main`. `scripts/check_bump.py` refuses a
+`chore(deps): Home Assistant X` to `next`. `scripts/check_bump.py` refuses a
 commit that changes anything but version numbers, and the lock is resolved in
 the committing job and checked against the one `check.sh` tested. If the move
 fails it opens (or comments on) an issue titled "Moving to Home Assistant X
 failed"; if the lookup of a newer release fails, one titled "Looking for a
 newer Home Assistant failed". Either way the pins are left alone.
+
+## Branches
+
+`main` holds the current stable release only; `next` is the integration branch.
+Pull requests go to `next` and are squash-merged (see `CONTRIBUTING.md`). The
+Bump workflow commits the new pins to `next`. A stable release is `next` merged
+into `main` with a merge commit, in a release pull request from the maintainer,
+then the Release workflow below run on `main`. Because that workflow commits
+the version and the tag to `main`, its last job merges `main` back into `next`.
+
+A repository ruleset should require pull requests to `main` (a repository
+setting, not code).
 
 ## Releases
 
@@ -133,7 +145,7 @@ release's notes say which it is for. To make one:
 gh workflow run release.yml
 ```
 
-From `main` only. The workflow:
+From `main` only, after the release pull request has merged `next` into it. The workflow:
 
 1. **check** numbers the release (`scripts/release.py`: this month's tags
    counted from 0), writes it into `pyproject.toml` and runs
@@ -157,3 +169,7 @@ If **build**, **publish**, **assets** or **publish-release** fails, use
 "Re-run failed jobs" on the same run: the release stays a draft until the last
 job has run, so a failure part-way leaves nothing half-public. A fresh run
 would number a new release instead.
+
+The last job, **sync-next**, merges `main` back into `next` once the release is
+public. If `next` has moved so that the merge conflicts, it fails without
+affecting the release; merge `main` into `next` by hand.

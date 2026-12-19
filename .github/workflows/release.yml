@@ -192,3 +192,27 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: gh release edit "$VERSION" --draft=false
+
+  # The release commit and tag are on `main` only. Merge `main` back into
+  # `next` so the next release pull request does not conflict on them. It runs
+  # last and independently of what was published: if `next` has moved in a way
+  # that conflicts, this fails loudly and the release itself is unaffected;
+  # merge `main` into `next` by hand (`git merge origin/main` on `next`).
+  sync-next:
+    needs: [check, publish-release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: next
+          fetch-depth: 0
+      - name: Merge main into next
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git merge --no-edit -m "chore(release): merge $VERSION back into next" origin/main
+          git push origin HEAD:next
