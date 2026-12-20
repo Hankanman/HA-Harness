@@ -23,8 +23,8 @@ dependencies = [
   # The Home Assistant pins move together: take the companions from that
   # release's package_constraints.txt and component manifests. Instances boot
   # with --skip-pip, so everything they load has to be installed here.
-  "homeassistant==2026.12.2",
-  "home-assistant-frontend==20261125.5",
+  "homeassistant==2026.12.3",
+  "home-assistant-frontend==20261125.7",
   "rf-protocols==4.3.0",
   "infrared-protocols==10.9.0",
   "gTTS==2.5.4",
@@ -46,7 +46,7 @@ dependencies = [
   "pymicro-vad==1.0.1",
   "pyspeex-noise==1.0.2",
   "PyTurboJPEG",
-  "pytest-homeassistant==2026.12.2",
+  "pytest-homeassistant==2026.12.3",
   # Backfill replays history on a fast clock.
   "freezegun>=1.5.5",
 ]
