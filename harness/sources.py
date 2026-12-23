@@ -268,11 +268,14 @@ def git_root(path: Path) -> Path:
 def _git(path: Path | str, *args: str) -> str | None:
     """What a git command that only reads prints, ``None`` if it fails.
 
-    It takes no locks, so it can't get in the way of the user's own git.
+    It takes no locks, so it can't get in the way of the user's own git, and
+    doesn't run a file-system monitor the repository's config names: only
+    looking at a checkout should run nothing from it.
     """
+    command = ["git", "--no-optional-locks", "-c", "core.fsmonitor=false"]
     try:
         result = subprocess.run(
-            ["git", "--no-optional-locks", "-C", str(path), *args],
+            [*command, "-C", str(path), *args],
             capture_output=True,
             text=True,
             check=False,
@@ -280,6 +283,20 @@ def _git(path: Path | str, *args: str) -> str | None:
     except OSError:
         return None
     return None if result.returncode else result.stdout.strip()
+
+
+def _commit_of(root: Path | str, ref: str) -> str:
+    """The commit a ref names, never reading the ref as a git option.
+
+    Raises:
+        PluginError: If the checkout has no such ref.
+    """
+    commit = _git(
+        root, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}"
+    )
+    if commit is None:
+        raise PluginError(f"{root} has no git ref {ref!r}")
+    return commit
 
 
 def checkout(source: Source) -> Checkout | None:
@@ -397,12 +414,7 @@ def resolve(plugin: Plugin, text: str | None, project: Path) -> Source:
         if checkout is None:
             raise PluginError(f"@{text} needs a checkout of {plugin.name}")
         ref, root = text.removeprefix("ref:"), git_root(checkout)
-        commit = _git(
-            root, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}"
-        )
-        if commit is None:
-            raise PluginError(f"{root} has no git ref {ref!r}")
-        return Source(REF, ref, str(root), commit)
+        return Source(REF, ref, str(root), _commit_of(root, ref))
     # A path starts like one; a tag such as ``v1/x`` is not one.
     if text.startswith(("/", ".", "~")):
         path = Path(text).expanduser().resolve()
@@ -550,7 +562,9 @@ def install(source: Source, domain: str, config_dir: Path, asset: str | None) ->
                 "-C",
                 source.repo,
                 "archive",
-                source.commit or source.value,
+                # Out of harness.json, which a snapshot may have brought from
+                # elsewhere: only ever a hash git itself gave.
+                _commit_of(source.repo, source.commit or source.value),
                 f"custom_components/{domain}",
             ],
             capture_output=True,

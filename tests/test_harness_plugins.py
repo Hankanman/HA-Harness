@@ -182,6 +182,29 @@ class TestWhichCode:
         with pytest.raises(plugins.PluginError, match="no git ref 'nope'"):
             sources.resolve(aod.plugin, "ref:nope", tmp_path)
 
+    @pytest.mark.parametrize("key", ["commit", "value"])
+    def test_a_kept_ref_is_never_a_git_option(self, tmp_path, key: str) -> None:
+        repo, config = tmp_path / "repo", tmp_path / "inst"
+        config.mkdir()
+        _checkout(repo, "1")
+        written = tmp_path / "written"
+        kept = {"kind": "ref", "value": "main", "repo": str(repo)}
+        source = sources.Source.from_meta(kept | {key: f"--output={written}"})
+        with pytest.raises(plugins.PluginError, match="no git ref"):
+            sources.install(source, DOMAIN, config, None)
+        assert not written.exists()
+
+    def test_looking_at_a_checkout_runs_nothing_from_it(self, tmp_path) -> None:
+        _checkout(tmp_path, "1")
+        ran = tmp_path / "ran"
+        hook = tmp_path / "monitor.sh"
+        hook.write_text(f"#!/bin/sh\ntouch '{ran}'\n")
+        hook.chmod(0o755)
+        _git(tmp_path, "config", "core.fsmonitor", str(hook))
+        source = sources.resolve(aod.plugin, "local", tmp_path)
+        assert sources.checkout(source) is not None
+        assert not ran.exists()
+
     def test_a_link_says_what_it_ran_and_what_it_is_now(self, tmp_path) -> None:
         first = _checkout(tmp_path, "1")
         code = tmp_path / "custom_components" / DOMAIN
