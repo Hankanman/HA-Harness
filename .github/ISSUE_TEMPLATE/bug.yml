@@ -1,0 +1,45 @@
+---
+name: "Bug report"
+description: "Something does not work as documented"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search the existing issues first. Every fix needs an issue (see CONTRIBUTING.md), so even a short report is welcome.
+  - type: checkboxes
+    attributes:
+      label: Checklist
+      options:
+        - label: I have searched the existing issues and this is not a duplicate.
+          required: true
+        - label: I am on the latest release, or the problem is on `next`.
+          required: true
+
+  - type: input
+    attributes:
+      label: "Version"
+      description: "The release (`pip show ha-harness` or `uvx ha-harness` output), or the commit if you run from source."
+    validations:
+      required: true
+
+  - type: textarea
+    attributes:
+      label: "What happened"
+      description: "A quick summary, what you expected, and what you got instead."
+    validations:
+      required: true
+
+  - type: textarea
+    attributes:
+      label: "Steps to reproduce"
+      description: "The exact commands and the profile. The smaller the better."
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    attributes:
+      label: "Logs and notes"
+      description: "Output, the instance's `home-assistant.log`, and anything you tried."
+    validations:
+      required: false
