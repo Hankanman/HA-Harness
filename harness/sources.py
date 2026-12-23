@@ -12,7 +12,8 @@ the instance:
   snapshot brings back the same code. Downloads are cached under
   ``$XDG_CACHE_HOME/harness`` and copied into each instance.
 - **ref** -- a git ref of the checkout (``ref:next``), extracted with
-  ``git archive``: a branch's code without switching to it.
+  ``git archive``: a branch's code without switching to it. Pinned to its
+  commit when the instance is built, as a release is to its tag.
 
 A source is kept in ``harness.json`` as ``{"kind": ..., "value": ...}`` and
 reinstalled from there whenever the instance's code links are rebuilt
@@ -21,7 +22,7 @@ reinstalled from there whenever the instance's code links are rebuilt
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from http.client import HTTPMessage
 import io
 import json
@@ -48,6 +49,9 @@ PRE = "pre"
 _API = "https://api.github.com"
 _TIMEOUT = 60.0
 
+#: How much of a commit's hash reports show.
+_SHORT = 10
+
 
 @dataclass(frozen=True, slots=True)
 class Source:
@@ -58,11 +62,15 @@ class Source:
         value: The directory, the release tag, or the git ref.
         repo: The GitHub ``owner/repo`` for a release, or the checkout a ref
             is read from.
+        commit: The commit a ref was when it was resolved, which is what is
+            installed. ``None`` for the other kinds, and for a ref in an
+            instance built before commits were kept.
     """
 
     kind: str
     value: str
     repo: str | None = None
+    commit: str | None = None
 
     def describe(self) -> str:
         """A short description, for reports."""
@@ -70,16 +78,48 @@ class Source:
             return f"local {self.value}"
         if self.kind == RELEASE:
             return f"release {self.value} of {self.repo}"
-        return f"git ref {self.value}"
+        at = f" at {self.commit[:_SHORT]}" if self.commit else ""
+        return f"git ref {self.value}{at}"
 
     def to_meta(self) -> dict[str, Any]:
         """The form kept in ``harness.json``."""
-        return {"kind": self.kind, "value": self.value, "repo": self.repo}
+        return {
+            "kind": self.kind,
+            "value": self.value,
+            "repo": self.repo,
+            "commit": self.commit,
+        }
 
     @classmethod
     def from_meta(cls, data: dict[str, Any]) -> Source:
         """Read the form kept in ``harness.json``."""
-        return cls(kind=data["kind"], value=data["value"], repo=data.get("repo"))
+        return cls(
+            kind=data["kind"],
+            value=data["value"],
+            repo=data.get("repo"),
+            commit=data.get("commit"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class Checkout:
+    """What a linked directory's git checkout held at one moment.
+
+    Attributes:
+        commit: The commit checked out.
+        branch: The branch, or ``None`` when no branch is checked out.
+        changed: Whether the integration's directory had uncommitted changes.
+    """
+
+    commit: str
+    branch: str | None
+    changed: bool
+
+    def describe(self) -> str:
+        """A short description, for reports."""
+        where = f"{self.branch} at " if self.branch else ""
+        changes = " with uncommitted changes" if self.changed else ""
+        return f"{where}{self.commit[:_SHORT]}{changes}"
 
 
 def cache_dir() -> Path:
@@ -225,6 +265,123 @@ def git_root(path: Path) -> Path:
     return Path(result.stdout.strip())
 
 
+def _git(path: Path | str, *args: str) -> str | None:
+    """What a git command that only reads prints, ``None`` if it fails.
+
+    It takes no locks, so it can't get in the way of the user's own git, and
+    doesn't start a file-system monitor the repository's config names. The
+    repository's clean filters do still run: without them every Git LFS file
+    would look changed, and a linked checkout is code the instance runs anyway.
+    """
+    command = ["git", "--no-optional-locks", "-c", "core.fsmonitor=false"]
+    try:
+        result = subprocess.run(
+            [*command, "-C", str(path), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return None
+    return None if result.returncode else result.stdout.strip()
+
+
+def _commit_of(root: Path | str, ref: str) -> str:
+    """The commit a ref names, never reading the ref as a git option.
+
+    Raises:
+        PluginError: If the checkout has no such ref.
+    """
+    commit = _git(
+        root, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}"
+    )
+    if commit is None:
+        raise PluginError(f"{root} has no git ref {ref!r}")
+    return commit
+
+
+def checkout(source: Source) -> Checkout | None:
+    """What a linked source's checkout holds now.
+
+    Returns:
+        ``None`` if the source isn't a link, or isn't in a git checkout.
+    """
+    if source.kind != LOCAL:
+        return None
+    commit = _git(source.value, "rev-parse", "--verify", "HEAD")
+    if commit is None:
+        return None
+    # Running the code writes __pycache__ beside it, which is no change to it.
+    status = _git(
+        source.value,
+        "status",
+        "--porcelain",
+        "--untracked-files=all",
+        "--",
+        ".",
+        ":(exclude,glob)**/__pycache__/**",
+    )
+    branch = _git(source.value, "symbolic-ref", "--quiet", "--short", "HEAD")
+    return Checkout(commit, branch, bool(status))
+
+
+def record_checkout(notes: dict[str, Any]) -> None:
+    """Note in an integration's ``harness.json`` notes what its link runs now."""
+    now = checkout(Source.from_meta(notes["source"]))
+    notes["checkout"] = asdict(now) if now else None
+
+
+def describe_installed(notes: dict[str, Any]) -> str:
+    """Where an installed integration's code comes from, to the commit.
+
+    For a link that is the checkout as it was when the instance last started
+    (or was built), and what it holds now if that differs: the code a
+    running instance has loaded isn't what a restart would load.
+
+    Args:
+        notes: The integration's notes from ``harness.json``.
+    """
+    source = Source.from_meta(notes["source"])
+    text = source.describe()
+    if not (kept := notes.get("checkout")):
+        return text
+    then = Checkout(**kept)
+    text = f"{text}, {then.describe()}"
+    now = checkout(source)
+    if now and (now.commit, now.changed) != (then.commit, then.changed):
+        text = f"{text}; the checkout is now {now.describe()}"
+    return text
+
+
+def stale(source: Source) -> str | None:
+    """A warning if a ref is a local branch behind the one it tracks.
+
+    It compares with the remote branch as last fetched, so it needs no
+    network, and can't know of anything pushed since.
+
+    Returns:
+        The warning, or ``None`` if there is nothing to say.
+    """
+    if source.kind != REF or source.repo is None:
+        return None
+    name = _git(source.repo, "rev-parse", "--symbolic-full-name", source.value)
+    if not name or not name.startswith("refs/heads/"):
+        return None
+    upstream = _git(
+        source.repo, "for-each-ref", "--format=%(upstream:short)", "--", name
+    )
+    if not upstream:
+        return None
+    behind = _git(source.repo, "rev-list", "--count", f"{name}..{upstream}")
+    if not behind or behind == "0":
+        return None
+    commits = "commit" if behind == "1" else "commits"
+    return (
+        f"the local branch {source.value} is {behind} {commits} behind {upstream} "
+        f"(as last fetched); use @ref:{upstream}, or update the branch"
+    )
+
+
 def resolve(plugin: Plugin, text: str | None, project: Path) -> Source:
     """Turn the part of ``--with`` after ``@`` into a source.
 
@@ -238,7 +395,7 @@ def resolve(plugin: Plugin, text: str | None, project: Path) -> Source:
         project: The directory the harness runs in.
 
     Returns:
-        The source, a release name pinned to its tag.
+        The source, a release name pinned to its tag and a ref to its commit.
 
     Raises:
         PluginError: If the source can't be found.
@@ -257,7 +414,8 @@ def resolve(plugin: Plugin, text: str | None, project: Path) -> Source:
         checkout = plugin.local_path(project)
         if checkout is None:
             raise PluginError(f"@{text} needs a checkout of {plugin.name}")
-        return Source(REF, text.removeprefix("ref:"), str(git_root(checkout)))
+        ref, root = text.removeprefix("ref:"), git_root(checkout)
+        return Source(REF, ref, str(root), _commit_of(root, ref))
     # A path starts like one; a tag such as ``v1/x`` is not one.
     if text.startswith(("/", ".", "~")):
         path = Path(text).expanduser().resolve()
@@ -405,7 +563,9 @@ def install(source: Source, domain: str, config_dir: Path, asset: str | None) ->
                 "-C",
                 source.repo,
                 "archive",
-                source.value,
+                # Out of harness.json, which a snapshot may have brought from
+                # elsewhere: only ever a hash git itself gave.
+                _commit_of(source.repo, source.commit or source.value),
                 f"custom_components/{domain}",
             ],
             capture_output=True,
@@ -413,7 +573,8 @@ def install(source: Source, domain: str, config_dir: Path, asset: str | None) ->
         )
         if archive.returncode:
             raise PluginError(
-                f"git archive {source.value}: {archive.stderr.decode().strip()}"
+                f"can't extract {source.describe()} from {source.repo}: "
+                f"{archive.stderr.decode().strip()}"
             )
         subprocess.run(
             ["tar", "-x", "-C", str(config_dir)], input=archive.stdout, check=True

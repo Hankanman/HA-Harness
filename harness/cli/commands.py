@@ -191,7 +191,7 @@ def cmd_info(args: argparse.Namespace) -> int:
     for key in ("profile", "days", "seed", "time_zone"):
         print(f"  {key:13s} {instance.meta[key]}")
     for name, notes in instance.integrations.items():
-        source = sources.Source.from_meta(notes["source"]).describe()
+        source = sources.describe_installed(notes)
         print(f"  {name:13s} {notes.get('version')} ({source})")
     if rows := instance.meta.get("rows"):
         for table, count in rows.items():

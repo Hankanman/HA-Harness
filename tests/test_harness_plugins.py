@@ -123,6 +123,134 @@ class TestBundledAod:
             )
 
 
+def _git(root: Path, *args: str) -> str:
+    """Run git in a test repository."""
+    who = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+    return subprocess.run(
+        ["git", *who, "-C", str(root), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def _commit(root: Path, version: str) -> str:
+    """Commit the integration at a version, and return the commit."""
+    code = root / "custom_components" / DOMAIN
+    code.mkdir(parents=True, exist_ok=True)
+    (code / "manifest.json").write_text(
+        json.dumps({"domain": DOMAIN, "version": version})
+    )
+    _git(root, "add", ".")
+    _git(root, "commit", "-q", "-m", version)
+    return _git(root, "rev-parse", "HEAD")
+
+
+def _checkout(root: Path, version: str) -> str:
+    """Make a checkout of the integration on ``main``; return its commit."""
+    root.mkdir(exist_ok=True)
+    _git(root, "init", "-q", "-b", "main")
+    return _commit(root, version)
+
+
+class TestWhichCode:
+    """Knowing, and keeping, the exact code an instance runs."""
+
+    def test_a_ref_stays_at_its_commit_when_the_branch_moves(self, tmp_path) -> None:
+        repo, config = tmp_path / "repo", tmp_path / "inst"
+        config.mkdir()
+        first = _checkout(repo, "1")
+        source = sources.resolve(aod.plugin, "ref:main", repo)
+        _commit(repo, "2")
+
+        # As a restore does: from what harness.json kept.
+        kept = sources.Source.from_meta(json.loads(json.dumps(source.to_meta())))
+        assert sources.install(kept, DOMAIN, config, None) == "1"
+        assert kept.describe() == f"git ref main at {first[:10]}"
+
+    def test_a_ref_kept_without_a_commit_still_installs(self, tmp_path) -> None:
+        repo, config = tmp_path / "repo", tmp_path / "inst"
+        config.mkdir()
+        _checkout(repo, "1")
+        old = {"kind": "ref", "value": "main", "repo": str(repo)}
+        source = sources.Source.from_meta(old)
+        assert sources.install(source, DOMAIN, config, None) == "1"
+        assert source.describe() == "git ref main"
+
+    def test_an_unknown_ref_is_refused_by_name(self, tmp_path) -> None:
+        _checkout(tmp_path, "1")
+        with pytest.raises(plugins.PluginError, match="no git ref 'nope'"):
+            sources.resolve(aod.plugin, "ref:nope", tmp_path)
+
+    @pytest.mark.parametrize("key", ["commit", "value"])
+    def test_a_kept_ref_is_never_a_git_option(self, tmp_path, key: str) -> None:
+        repo, config = tmp_path / "repo", tmp_path / "inst"
+        config.mkdir()
+        _checkout(repo, "1")
+        written = tmp_path / "written"
+        kept = {"kind": "ref", "value": "main", "repo": str(repo)}
+        source = sources.Source.from_meta(kept | {key: f"--output={written}"})
+        with pytest.raises(plugins.PluginError, match="no git ref"):
+            sources.install(source, DOMAIN, config, None)
+        assert not written.exists()
+
+    def test_looking_at_a_checkout_starts_no_file_monitor(self, tmp_path) -> None:
+        _checkout(tmp_path, "1")
+        ran = tmp_path / "ran"
+        hook = tmp_path / "monitor.sh"
+        hook.write_text(f"#!/bin/sh\ntouch '{ran}'\n")
+        hook.chmod(0o755)
+        _git(tmp_path, "config", "core.fsmonitor", str(hook))
+        source = sources.resolve(aod.plugin, "local", tmp_path)
+        assert sources.checkout(source) is not None
+        assert not ran.exists()
+
+    def test_a_link_says_what_it_ran_and_what_it_is_now(self, tmp_path) -> None:
+        first = _checkout(tmp_path, "1")
+        code = tmp_path / "custom_components" / DOMAIN
+        source = sources.resolve(aod.plugin, "local", tmp_path)
+        notes = {"source": source.to_meta()}
+        sources.record_checkout(notes)
+        ran = f"local {code}, main at {first[:10]}"
+        assert sources.describe_installed(notes) == ran
+
+        # Running it is not changing it; another branch at the same commit is
+        # the same code.
+        (code / "__pycache__").mkdir()
+        (code / "__pycache__" / "x.pyc").write_text("")
+        _git(tmp_path, "switch", "-q", "-c", "other")
+        assert sources.describe_installed(notes) == ran
+
+        (code / "new.py").write_text("")
+        assert sources.describe_installed(notes) == (
+            f"{ran}; the checkout is now other at {first[:10]} with uncommitted changes"
+        )
+        second = _commit(tmp_path, "2")
+        assert sources.describe_installed(notes).endswith(
+            f"{ran}; the checkout is now other at {second[:10]}"
+        )
+
+    def test_a_link_outside_git_is_only_its_path(self, tmp_path) -> None:
+        notes = {"source": sources.Source(sources.LOCAL, str(tmp_path)).to_meta()}
+        sources.record_checkout(notes)
+        assert notes["checkout"] is None
+        assert sources.describe_installed(notes) == f"local {tmp_path}"
+
+    def test_a_branch_behind_its_remote_is_warned_about(self, tmp_path) -> None:
+        remote, clone = tmp_path / "remote", tmp_path / "clone"
+        _checkout(remote, "1")
+        _git(tmp_path, "clone", "-q", str(remote), str(clone))
+        assert sources.stale(sources.resolve(aod.plugin, "ref:main", clone)) is None
+
+        _commit(remote, "2")
+        _git(clone, "fetch", "-q")
+        warning = sources.stale(sources.resolve(aod.plugin, "ref:main", clone))
+        assert warning is not None
+        assert "main is 1 commit behind origin/main" in warning
+        for current in ("ref:origin/main", "ref:HEAD~0"):
+            assert sources.stale(sources.resolve(aod.plugin, current, clone)) is None
+
+
 class TestSources:
     """Where ``--with aod@...`` gets its code."""
 
@@ -153,13 +281,12 @@ class TestSources:
         assert source == spec.partition("@")[2]
 
     def test_a_ref_with_a_slash_is_a_ref(self, tmp_path) -> None:
-        checkout = tmp_path / "custom_components" / aod.DOMAIN
-        checkout.mkdir(parents=True)
-        (checkout / "manifest.json").write_text('{"domain": "area_occupancy"}')
-        subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+        commit = _checkout(tmp_path, "1")
+        _git(tmp_path, "branch", "feature/x")
         source = sources.resolve(aod.plugin, "ref:feature/x", tmp_path)
         assert source.kind == sources.REF
         assert source.value == "feature/x"
+        assert source.commit == commit
 
     def test_a_path_after_the_at_links_that_directory(self, tmp_path) -> None:
         code = tmp_path / "my_thing"

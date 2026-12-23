@@ -61,6 +61,8 @@ def build(args: argparse.Namespace, available: dict[str, Plugin]) -> Instance:
     chosen = chosen_integrations(args, available)
     for plugin, source in chosen:
         print(f"installing    {plugin.name} from {source.describe()}")
+        if warning := sources.stale(source):
+            print(f"warning: {warning}", file=sys.stderr)
     instance = Instance.create(
         path,
         profile_name=args.profile,
