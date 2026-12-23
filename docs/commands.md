@@ -55,7 +55,7 @@ is.
 | `<plugin>@latest` | Its newest release, pinned to the tag. |
 | `<plugin>@pre` | Its newest release of any kind, pre-releases included. |
 | `<plugin>@<tag>` | That release. |
-| `<plugin>@ref:<git ref>` | A branch, tag or commit of the checkout, extracted. A ref may contain `/` (`feature/x`). |
+| `<plugin>@ref:<git ref>` | A branch, tag or commit of the checkout, extracted and pinned to its commit. A ref may contain `/` (`feature/x`). It is your local branch: `new` warns if that is behind the remote branch it tracks, as last fetched. `@ref:origin/next` names the remote one. |
 | `<plugin>@<path>` | That directory, linked, as `@local` links the checkout. A path starts with `/`, `.` or `~`; anything else after the `@` is a release tag, even with a `/` in it. |
 | `path/to/custom_components/<domain>` | Any integration, linked as it is. A value is a path when what comes before any `@` contains `/` or starts with `.` or `~` (a plain directory name works when no plugin has it), and it must hold a `manifest.json`. The harness doesn't configure it: add it in the UI. It gets no house unless `--profile` asks for one. |
 | `none` | Nothing, even if `pyproject.toml` lists defaults. It stands alone: with another `--with` the build is refused. |
@@ -67,7 +67,9 @@ release's source archive. Downloads are cached under
 `~/.cache/harness/releases/`.
 
 Each instance records every integration's source and version in its
-`harness.json`, so a restored snapshot reinstalls the same code.
+`harness.json`. A restored snapshot reinstalls the same code for a release (by
+its tag) or a git ref (by its commit). A linked directory is linked again, so it
+runs whatever that directory holds now.
 
 ## `start`
 
@@ -107,7 +109,17 @@ harness info [--name NAME | --dir DIR]
 ```
 
 Whether it is running, its URL, profile, days, seed, time zone, and each
-integration's version and source.
+integration's version and source, to the commit:
+
+```text
+  aod           2026.12.2 (git ref next at 1a2b3c4d5e)
+  aod           2026.12.2 (local /code/aod/custom_components/area_occupancy, fix-x at 1a2b3c4d5e with uncommitted changes)
+```
+
+A linked directory in a git checkout shows the branch and commit it held when
+the instance last started (or was built). If its commit has changed since, or
+it has gained or lost uncommitted changes, `info` adds what the checkout is
+now: restart the instance to run that.
 
 ## `profiles`
 

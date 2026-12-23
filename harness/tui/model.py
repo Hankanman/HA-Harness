@@ -126,7 +126,7 @@ def overview(instance: Instance) -> list[tuple[str, str]]:
         if key in meta
     )
     for name, notes in instance.integrations.items():
-        source = sources.Source.from_meta(notes["source"]).describe()
+        source = sources.describe_installed(notes)
         pairs.append((name, f"{notes.get('version')} ({source})"))
     if not instance.integrations:
         pairs.append(("integrations", "none (a bare house)"))
