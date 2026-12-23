@@ -269,8 +269,9 @@ def _git(path: Path | str, *args: str) -> str | None:
     """What a git command that only reads prints, ``None`` if it fails.
 
     It takes no locks, so it can't get in the way of the user's own git, and
-    doesn't run a file-system monitor the repository's config names: only
-    looking at a checkout should run nothing from it.
+    doesn't start a file-system monitor the repository's config names. The
+    repository's clean filters do still run: without them every Git LFS file
+    would look changed, and a linked checkout is code the instance runs anyway.
     """
     command = ["git", "--no-optional-locks", "-c", "core.fsmonitor=false"]
     try:

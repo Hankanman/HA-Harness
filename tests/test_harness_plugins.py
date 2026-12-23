@@ -194,7 +194,7 @@ class TestWhichCode:
             sources.install(source, DOMAIN, config, None)
         assert not written.exists()
 
-    def test_looking_at_a_checkout_runs_nothing_from_it(self, tmp_path) -> None:
+    def test_looking_at_a_checkout_starts_no_file_monitor(self, tmp_path) -> None:
         _checkout(tmp_path, "1")
         ran = tmp_path / "ran"
         hook = tmp_path / "monitor.sh"
