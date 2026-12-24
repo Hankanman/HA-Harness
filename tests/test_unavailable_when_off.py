@@ -9,6 +9,7 @@ import pytest
 from harness.house.loader import load_text
 from harness.integration.harness_devices.entity import MirrorEntity
 from harness.mock_config import _template_entities, device_spec
+from harness.profiles import ProfileError
 
 HOUSE = """
 name: tiny
@@ -47,6 +48,15 @@ def test_only_the_faulted_ones_drop_off(entity: str, states: dict[str, bool]) ->
         assert mirror.available is available, state
 
 
+def test_a_visitor_has_no_phone_entities_to_drop_off() -> None:
+    text = HOUSE + (
+        "visitors:\n  - {id: vic, name: Vic, role: guest, phone: true, "
+        "phone_unavailable_when_away: true}\n"
+    )
+    with pytest.raises(ProfileError, match="phone_unavailable_when_away"):
+        load_text(text)
+
+
 def test_a_phone_drops_off_with_its_room() -> None:
     entities = [
         entity
@@ -55,6 +65,9 @@ def test_a_phone_drops_off_with_its_room() -> None:
         for entity in block.get(kind, [])
     ]
     found = {entity["name"]: entity.get("availability") for entity in entities}
-    away = "{{ is_state('input_boolean.mock_person_ann_phone_home', 'on') }}"
-    assert found["Ann Phone"] == found["Ann Area"] == away
+    home = "is_state('input_boolean.mock_person_ann_phone_home', 'on')"
+    room = "is_state('input_select.mock_person_ann_area', 'Away')"
+    assert found["Ann Phone"] == f"{{{{ {home} }}}}"
+    # The room is Away a little before the phone is: it mustn't say so.
+    assert found["Ann Area"] == f"{{{{ {home} and not {room} }}}}"
     assert found["Bob Phone"] is found["Bob Area"] is None

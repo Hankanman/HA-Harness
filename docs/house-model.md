@@ -207,7 +207,9 @@ kitchen:
 
 A phone can drop off too. With `phone_unavailable_when_away: true` on a
 [person](houses.md#people-visitors-and-pets), their tracker and their `<name> Area` sensor are
-`unavailable` while the phone is away instead of saying so.
+`unavailable` while the phone is away instead of saying so. Their `person` entity,
+which follows the tracker, is then `unknown` rather than `not_home`, as Home
+Assistant makes it.
 
 ## The mock devices
 

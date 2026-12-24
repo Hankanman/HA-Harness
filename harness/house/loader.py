@@ -418,9 +418,9 @@ def _person(
         allowed |= {"bedroom", "follows", "kind"}
     else:
         # Either a day of their own (``routine``), or one of the built-in roles.
-        allowed |= {"routine", "role", "bedroom", "phone_unavailable_when_away"}
+        allowed |= {"routine", "role", "bedroom"}
     if kind == "resident":
-        allowed |= {"sleep", "does_laundry"}
+        allowed |= {"sleep", "does_laundry", "phone_unavailable_when_away"}
         required |= {"bedroom"}
     _keys(spec, where, allowed, required)
     if kind != "pet" and ("routine" in spec) == ("role" in spec):

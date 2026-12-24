@@ -422,7 +422,10 @@ def _template_entities(profile: Profile) -> list[dict[str, Any]]:
             "name": f"{person.name} Area",
             "unique_id": f"person_{person.slug}_area",
             "state": f"{{{{ states('{room_knob(person)}') }}}}",
-            **_while_home(person),
+            # The room goes first as they leave, a little before the phone does.
+            **_while_home(
+                person, f" and not is_state('{room_knob(person)}', '{ROOM_AWAY}')"
+            ),
         }
         for person in profile.household.people
         if person.phone
@@ -455,11 +458,11 @@ def _template_entities(profile: Profile) -> list[dict[str, Any]]:
     return blocks
 
 
-def _while_home(person: Person) -> dict[str, str]:
+def _while_home(person: Person, also: str = "") -> dict[str, str]:
     """When a phone's entities are available, for one that drops off when away."""
     if not person.phone_unavailable_when_away:
         return {}
-    return {"availability": f"{{{{ is_state('{phone_knob(person)}', 'on') }}}}"}
+    return {"availability": f"{{{{ is_state('{phone_knob(person)}', 'on'){also} }}}}"}
 
 
 def _phone_trackers(profile: Profile) -> list[dict[str, Any]]:
