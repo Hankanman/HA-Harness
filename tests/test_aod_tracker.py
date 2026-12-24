@@ -203,6 +203,8 @@ def test_dumps_of_different_kinds_are_not_compared() -> None:
         ({"running": False}, ["tracker"], "not running"),
         ({"fails": True}, ["tracker"], "no diagnostics"),
         ({"areas": None}, ["tracker"], "no areas"),
+        ({"areas": []}, ["tracker"], "no areas"),
+        ({"integrations": {"aod": {"entry_id": ""}}}, ["tracker"], "not built"),
         (
             {"areas": [{"area_name": "X", "current_error": "bad"}]},
             ["tracker"],
@@ -242,3 +244,95 @@ def test_no_store_yet(instance, capsys) -> None:
     (instance.path / ".storage" / "area_occupancy.room_tracker.E1").unlink()
     assert cli.main(["aod", "emissions"]) == 2
     assert "no room tracker store yet" in capsys.readouterr().err
+
+
+def test_every_label_is_the_integrations_index(instance, capsys) -> None:
+    """Its tables are ``[state, night, previous]``: active, still, empty, phantom."""
+    p_on = _json(capsys, "emissions")["areas"]["Kitchen"]["sensors"][MOTION]["p_on"]
+    found = {
+        (state, time, before): round(value * 100)
+        for state, times in p_on.items()
+        for time, pair in times.items()
+        for before, value in pair.items()
+    }
+    assert found == {
+        (state, time, before): s * 4 + t * 2 + p
+        for s, state in enumerate(("active", "still", "empty", "phantom"))
+        for t, time in enumerate(("day", "night"))
+        for p, before in enumerate(("was_off", "was_on"))
+    }
+    assert cli.main(["aod", "emissions"]) == 0
+    heads = [line.split("  ") for line in capsys.readouterr().out.splitlines()]
+    head = next(line for line in heads if "day, off" in line)
+    assert [part.strip() for part in head if part.strip()] == [
+        "day, off",
+        "day, on",
+        "night, off",
+        "night, on",
+    ]
+
+
+def _dumps(before: Any, after: Any) -> list[dict[str, Any]]:
+    return [{"kind": "tracker", "areas": areas} for areas in (before, after)]
+
+
+def test_an_area_only_one_of_them_has() -> None:
+    found = aod_tracker.differences(
+        *_dumps({"A": {"on": None}, "B": {}}, {"C": {"x": 1}}), min_change=0.1
+    )
+    assert found == [
+        ("A", ("in this file",), True, False),
+        ("B", ("in this file",), True, False),
+        ("C", ("in this file",), False, True),
+    ]
+
+
+def test_a_first_fit_adds_and_takes_nothing_away() -> None:
+    found = aod_tracker.differences(
+        *_dumps({"A": {"sensors": {}}}, {"A": {"sensors": {"m": {"kind": "pir"}}}}),
+        min_change=0.1,
+    )
+    assert found == [("A", ("sensors", "m", "kind"), None, "pir")]
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "changed"),
+    [(0.5, 0.25, True), (0.25, 0.5, True), (0.5, 0.375, False), (1, True, True)],
+)
+def test_what_counts_as_a_change(before: Any, after: Any, changed: bool) -> None:
+    dumps = _dumps({"A": {"p": before}}, {"A": {"p": after}})
+    assert bool(aod_tracker.differences(*dumps, min_change=0.25)) is changed
+
+
+@pytest.mark.parametrize("cell", [float("nan"), 7, -0.1, "0.5", True, None])
+def test_a_chance_that_is_none_is_refused(instance, capsys, cell: Any) -> None:
+    store = copy.deepcopy(STORE)
+    store["Kitchen"]["params"]["emissions"][0][2][1][0] = cell
+    _store(instance, store)
+    assert cli.main(["aod", "emissions"]) == 2
+    assert "doesn't know" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("data", [None, [], "x"])
+def test_a_store_without_areas_is_refused(instance, capsys, data: Any) -> None:
+    _store(instance, data)
+    assert cli.main(["aod", "emissions"]) == 2
+    assert "not a store this module knows" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"kind": ["x"], "areas": {}}',
+        '{"kind": {}, "areas": {}}',
+        '{"kind": "tracker", "areas": []}',
+        '{"kind": "tracker", "areas": {"A": {"p": NaN}}}',
+        "[]",
+        "nonsense",
+    ],
+)
+def test_a_file_no_command_saved_is_refused(capsys, tmp_path, text: str) -> None:
+    path = tmp_path / "x.json"
+    path.write_text(text)
+    assert cli.main(["aod", "diff", str(path), str(path)]) == 2
+    assert "error" in capsys.readouterr().err

@@ -93,7 +93,7 @@ def read_tracker(instance: Instance) -> dict[str, Any]:
     except ApiError as err:
         raise PluginError(f"no diagnostics from {instance.path}: {err}") from err
     areas = found.get("data", {}).get("areas")
-    if not isinstance(areas, list):
+    if not isinstance(areas, list) or not areas:
         raise PluginError("the diagnostics have no areas; this release is not known")
     read: dict[str, Any] = {}
     for area in cast("list[dict[str, Any]]", areas):
@@ -119,11 +119,19 @@ def _table(values: Any, where: str) -> dict[str, dict[str, dict[str, float]]]:
     Raises:
         PluginError: If it isn't the shape this module knows.
     """
+
+    def chance(value: Any) -> float:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise TypeError(f"{value!r} is not a number")
+        if not 0 <= value <= 1:  # nor is NaN
+            raise ValueError(f"{value!r} is not a probability")
+        return float(value)
+
     try:
         named = {
             state: {
                 time: {
-                    before: float(p) for before, p in zip(PREVIOUS, pair, strict=True)
+                    before: chance(p) for before, p in zip(PREVIOUS, pair, strict=True)
                 }
                 for time, pair in zip(TIMES, times, strict=True)
             }
@@ -156,8 +164,10 @@ def read_emissions(instance: Instance) -> dict[str, Any]:
         ) from None
     except (ValueError, KeyError, TypeError) as err:
         raise PluginError(f"{path}: not a store this module knows ({err!r})") from err
+    if not isinstance(areas, dict):
+        raise PluginError(f"{path}: not a store this module knows (it has no areas)")
     read: dict[str, Any] = {}
-    for name, state in areas.items():
+    for name, state in cast("dict[str, Any]", areas).items():
         try:
             channels, kinds = state["channels"], state["kinds"]
             params = cast("dict[str, Any]", state["params"] or {})
@@ -191,8 +201,11 @@ def read_emissions(instance: Instance) -> dict[str, Any]:
 def _leaves(
     value: Any, at: tuple[str, ...] = ()
 ) -> Iterator[tuple[tuple[str, ...], Any]]:
-    """Every value in a dump, with the keys that lead to it."""
-    if isinstance(value, Mapping) and value:
+    """Every value in a dump, with the keys that lead to it.
+
+    Something empty has none: it shows once it has something in it.
+    """
+    if isinstance(value, Mapping):
         for key, inner in cast("Mapping[str, Any]", value).items():
             yield from _leaves(inner, (*at, str(key)))
     else:
@@ -214,25 +227,30 @@ def differences(
     """What changed between two dumps, as ``(area, keys, before, after)``.
 
     Numbers count once they differ by ``min_change``. Something only one of
-    them has is ``None`` in the other.
+    them has is ``None`` in the other, and an area only one of them has is a
+    single change, ``in this file``.
 
     Raises:
         PluginError: If they aren't two dumps of the same kind.
     """
-    kinds = {before.get("kind"), after.get("kind")}
-    if len(kinds) != 1 or not kinds <= {TRACKER, EMISSIONS}:
+    kind = before.get("kind")
+    if kind not in (TRACKER, EMISSIONS) or after.get("kind") != kind:
         raise PluginError(
             "compare two files saved by the same command, `aod tracker --json` or "
             "`aod emissions --json`"
         )
-    old: dict[tuple[str, ...], Any] = dict(_leaves(before["areas"]))
-    new: dict[tuple[str, ...], Any] = dict(_leaves(after["areas"]))
     found: list[tuple[str, tuple[str, ...], Any, Any]] = []
-    for at in dict.fromkeys((*old, *new)):
-        a, b = old.get(at), new.get(at)
-        if _same(a, b, min_change):
+    for area in dict.fromkeys((*before["areas"], *after["areas"])):
+        had, has = area in before["areas"], area in after["areas"]
+        if had != has:
+            found.append((area, ("in this file",), had, has))
             continue
-        found.append((at[0], at[1:], a, b))
+        old: dict[tuple[str, ...], Any] = dict(_leaves(before["areas"][area]))
+        new: dict[tuple[str, ...], Any] = dict(_leaves(after["areas"][area]))
+        for at in dict.fromkeys((*old, *new)):
+            a, b = old.get(at), new.get(at)
+            if not _same(a, b, min_change):
+                found.append((area, at, a, b))
     return found
 
 
@@ -322,8 +340,13 @@ def _show(args: argparse.Namespace) -> None:
 
 
 def _load(path: str) -> dict[str, Any]:
+    def refuse(name: str) -> None:
+        raise ValueError(f"{name} is not a number")
+
     try:
-        found = json.loads(Path(path).read_text(encoding="utf-8"))
+        found = json.loads(
+            Path(path).read_text(encoding="utf-8"), parse_constant=refuse
+        )
     except ValueError as err:
         raise PluginError(f"{path}: not JSON ({err})") from err
     if not isinstance(found, dict) or not isinstance(
