@@ -15,7 +15,7 @@ from ..instance.base import safe_name
 from ..plugins import plugin_label
 from .arguments import instance_path, project
 from .output import BOLD, GREEN, PROG, RED, YELLOW, colour
-from .running import build, start, stopped_on_failure
+from .running import build, signals_as_ctrl_c, start, stopped_on_failure
 
 
 def cmd_new(args: argparse.Namespace) -> int:
@@ -129,11 +129,23 @@ def cmd_swap(args: argparse.Namespace) -> int:
     notes = instance.integrations[plugin.name]
     was = f"{notes['version']} ({sources.describe_installed(notes)})"
 
-    if instance.is_running():
+    if source.kind == sources.RELEASE:
+        # Before anything is stopped, as this is what can fail.
+        _ = sources.download_release(source, plugin.domain, plugin.release_asset)
+    if was_running := instance.is_running():
         print(f"stopping {instance.path} ...")
         instance.stop()
     entries_were = swap.entry_versions(instance.path, plugin.domain)
-    swap.replace_code(instance, plugin, source)
+    try:
+        with signals_as_ctrl_c():
+            swap.replace_code(instance, plugin, source)
+    except BaseException:
+        print(
+            f"{plugin.name} is still {was}"
+            + (", and the instance is stopped" if was_running else ""),
+            file=sys.stderr,
+        )
+        raise
     notes = instance.integrations[plugin.name]
     now = f"{notes['version']} ({sources.describe_installed(notes)})"
     print(f"{colour('swapped', GREEN)} {plugin.name}\n  from          {was}")
@@ -163,8 +175,10 @@ def cmd_swap(args: argparse.Namespace) -> int:
                 f"Home Assistant stopped by itself:\n{instance.log_tail()}"
             )
     entries = instance.client().config_entries(plugin.domain)
-    for title, version in swap.entry_versions(instance.path, plugin.domain).items():
-        print(f"  entry         {title}: {entries_were.get(title, '-')} -> {version}")
+    entries_are = swap.entry_versions(instance.path, plugin.domain)
+    for entry_id, (title, version) in entries_are.items():
+        _, before = entries_were.get(entry_id, (title, "-"))
+        print(f"  entry         {title}: {before} -> {version}")
     errors = swap.logged_errors(instance.path)
     for error in errors:
         print(f"  {colour('logged', YELLOW)}        {error}")

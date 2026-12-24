@@ -323,7 +323,8 @@ It stops Home Assistant cleanly, puts the other code in place and starts it agai
 Only the integration's code and its notes in `harness.json` change: its stores, its
 config entry and the recorder are left as the old version saved them. After `--wait`
 seconds it reports the version of each config entry before and after and every error
-logged since the start, and leaves the instance running. An integration that
+logged since the start, and leaves the instance running. An error counts as the
+integration's if it names it, or its traceback goes through its code. An integration that
 does something later, such as an hourly analysis, needs a longer wait.
 
 It exits with 1 if a config entry isn't loaded or the integration logged an error, so
@@ -334,7 +335,8 @@ harness new --with aod@2026.12.2 --days 14 --no-start
 harness swap --to aod@ref:next && harness swap --to aod@2026.12.2
 ```
 
-If the new code can't be installed, the old code is put back. The old log is kept as
+If the new code can't be installed, or the swap is interrupted, the old code is put
+back. The old log is kept as
 `home-assistant.before-swap.log`. To keep the instance as it was, take a
 [`snapshot`](#snapshot) first.
 
