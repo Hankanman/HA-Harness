@@ -73,14 +73,18 @@ class Played:
     Attributes:
         start: The moment its times count from.
         end: When it ended.
-        latest: Seconds the most delayed event landed after its time.
+        latest: Seconds the most delayed event landed after its time, apart
+            from any wait for Home Assistant to be back.
         stopped: When Home Assistant had stopped, each time it did.
+        held_up: Seconds the longest wait for Home Assistant to be back held
+            up an event, or outlasted the script.
     """
 
     start: datetime
     end: datetime
     latest: float
     stopped: tuple[datetime, ...] = ()
+    held_up: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,7 +238,13 @@ class _Sensors:
         return state
 
     def knob_move(self, room: RoomScript, event: Event) -> dict[str, str]:
-        """The helper an event moves, for one that happens while nobody looks."""
+        """The helper an event moves, for one that happens while nobody looks.
+
+        None if it only shows the sensor as unavailable or unknown, which is
+        written over its state and never reaches the helper.
+        """
+        if event.state in (UNAVAILABLE, UNKNOWN):
+            return {}
         knob = knob_entity(room.area, event.channel, event.index)
         state = event.state or self._before.get(knob)
         return {} if state is None else {knob: state}
@@ -384,11 +394,13 @@ def play(
         if (left := at - (clock() - began)) > 0:
             sleep(left)
 
-    latest = 0.0
+    latest = held_up = 0.0
+    back = 0.0
     stopped: list[datetime] = []
 
     def restart(until: float, meanwhile: list[_Moment]) -> None:
         """Stop, let what happens in the meantime happen unseen, and start."""
+        nonlocal back
         assert power is not None
         helpers = _helper_states(client)
         power.stop()
@@ -404,7 +416,8 @@ def play(
                 raise PlayError(
                     f"{helper} came back as {found.get(helper)!r}, not {state!r}"
                 )
-        log(f"  {clock_text(clock() - began):>10}  Home Assistant is back")
+        back = clock() - began
+        log(f"  {clock_text(back):>10}  Home Assistant is back")
 
     while moments:
         moment = moments.pop(0)
@@ -416,7 +429,9 @@ def play(
                 late = clock() - began - moment.at
         except (ApiError, PlayError) as err:
             raise PlayError(f"at {clock_text(moment.at)}: {err}") from err
-        latest = max(latest, late)
+        waited = max(0.0, back - moment.at)
+        held_up = max(held_up, waited)
+        latest = max(latest, late - waited)
         log(
             f"  {clock_text(moment.at):>10}  {moment.text}"
             + (f" ({late:.1f}s late)" if late >= 1 else "")
@@ -431,7 +446,8 @@ def play(
                 raise PlayError(f"at {clock_text(moment.at)}: {err}") from err
     wait_until(scenario.duration)
     end = start + timedelta(seconds=scenario.duration)
-    return Played(start, end, latest, tuple(stopped))
+    held_up = max(held_up, back - scenario.duration)
+    return Played(start, end, latest, tuple(stopped), held_up)
 
 
 def write_truth(config_dir: Path, scenario: Scenario, played: Played) -> None:

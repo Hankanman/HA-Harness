@@ -529,6 +529,12 @@ def play_in(stages: Sequence[Stage], script: scenario.Scenario) -> list[Run]:
                 f"an event landed {when.latest:.1f}s late; the machine may be too "
                 "busy for this script"
             )
+        if when.held_up >= 1:
+            warnings.append(
+                f"Home Assistant was still starting after a restart when "
+                f"something was due, or the script was over, for up to "
+                f"{when.held_up:.1f}s; leave it longer to come back"
+            )
         stage.instance.stop()  # so the recorder has written everything
         play.write_truth(stage.instance.path, script, when)
         rooms = play.results(stage.instance.path, script, when, stage.entity_for)

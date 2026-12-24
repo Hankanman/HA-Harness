@@ -25,6 +25,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 import io
+from itertools import pairwise
 import json
 import logging
 import math
@@ -349,15 +350,21 @@ def _median(values: Sequence[float]) -> float | None:
 
 
 def _clear_lag(
-    moment: datetime, status: Sequence[Span], limit: timedelta
+    moment: datetime,
+    status: Sequence[Span],
+    scored: Sequence[Span],
+    limit: timedelta,
 ) -> float | None:
     """Seconds the status stayed on after ``moment``, when it was on then.
 
     ``None`` if it was already off (it cleared before they left, which is a
-    false clear, not a lag) or stayed on past ``limit``.
+    false clear, not a lag), stayed on past ``limit``, or was still on when
+    the scored time broke off: nobody saw it clear.
     """
     for a, b in status:
         if a < moment <= b:
+            if not any(s_a <= b < s_b for s_a, s_b in scored):
+                return None
             lag = (b - moment).total_seconds()
             return lag if b - moment <= limit else None
     return None
@@ -420,8 +427,14 @@ def score_area(
     empty = subtract(scored, truth)
     status_off = subtract(scored, status)
     # Off while someone is there, having been on: a stretch that starts
-    # with the visit is the status being slow to notice (detection lag).
+    # with the visit is the status being slow to notice (detection lag). So is
+    # one that starts with the scored time, unless the status was on when that
+    # last broke off (Home Assistant stopped) in the same visit: it forgot.
     arrivals = {a for a, _ in truth}
+    on_until = {b for _, b in status}
+    for (_, broke_off), (resumed, _) in pairwise(truth):
+        if broke_off in on_until and any(a < broke_off < b for a, b in merged):
+            arrivals.discard(resumed)
     clears = [
         (a, b)
         for a, b in intersect(truth, status_off)
@@ -434,7 +447,7 @@ def score_area(
     for index, (_, b) in enumerate(truth):
         if not any(s_a <= b < s_b for s_a, s_b in scored):
             continue
-        lag = _clear_lag(b, status, limit)
+        lag = _clear_lag(b, status, scored, limit)
         back = truth[index + 1][0] if index + 1 < len(truth) else None
         # Someone back before it cleared: there was no clear to time.
         if lag is not None and (back is None or b + timedelta(seconds=lag) < back):

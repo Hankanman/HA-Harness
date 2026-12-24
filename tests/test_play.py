@@ -697,7 +697,8 @@ def test_what_is_due_before_it_is_back_lands_late(load) -> None:
     house, machine, played, lines = _restart(script)
     assert machine.log == [("stop", 60), ("start", 62)]
     assert house.calls == [(72, MOTION, "on")]
-    assert played.latest == 7
+    # Its own fault, not that of a busy machine.
+    assert (played.held_up, played.latest) == (7, 0)
     assert any("(7.0s late)" in line for line in lines)
 
 
@@ -707,6 +708,37 @@ def test_a_helper_that_comes_back_wrong_stops_the_run(load) -> None:
     )
     with pytest.raises(play.PlayError, match="0:01:00: .*motion_1 came back as 'off'"):
         _restart(script, forgets=True)
+
+
+def test_a_restart_as_the_script_ends_is_told(load) -> None:
+    script = load(top="restarts: [{at: 1m}, {at: 9m55s}]")
+    _, _, played, _ = _restart(script)
+    assert played.held_up == 7  # back at 10:07, in a ten minute script
+
+
+def test_a_sensor_unavailable_only_while_it_is_down(load) -> None:
+    """It never reaches the helper, or a button's would be nonsense."""
+    script = load(
+        "[{at: 70s, sensor: motion_1, state: unavailable, for: 10s}, "
+        "{at: 71s, sensor: media_1, state: unknown, for: 5s}]",
+        top="restarts: [{at: 1m, for: 1m}]",
+    )
+    house, machine, _, _ = _restart(script)
+    assert not {"unavailable", "unknown"} & set(machine.started_with.values())
+    assert machine.started_with[MOTION] == "off"
+    assert house.calls == []
+
+
+def test_a_restart_comes_first_and_takes_all_until_it_is_over(load) -> None:
+    script = load(
+        "[{at: 1m, sensor: motion_1, state: on}, "
+        "{at: 2m, sensor: motion_1, state: off}]",
+        top="restarts: [{at: 1m, for: 1m}]",
+    )
+    house, machine, played, _ = _restart(script)
+    assert house.calls == []
+    assert machine.started_with[MOTION] == "off"
+    assert played.held_up == 0
 
 
 def test_a_restart_needs_something_to_restart(load) -> None:
@@ -735,3 +767,27 @@ def test_helpers_start_as_they_were_and_the_file_is_put_back(tmp_path: Path) -> 
     assert config["input_number"]["n"]["initial"] == 7.5
     assert "input_select" not in config
     assert path.read_text() == original
+
+
+def test_restarting_waits_until_it_is_ready_with_the_helpers_in_place(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "configuration.yaml"
+    path.write_text("input_boolean:\n  a: {initial: 'off'}\n")
+    done: list[str] = []
+
+    def start() -> None:
+        config = yaml.safe_load(path.read_text())
+        done.append(f"start with {config['input_boolean']['a']['initial']}")
+
+    instance: Any = SimpleNamespace(
+        path=tmp_path,
+        stop=lambda: done.append("stop"),
+        start=start,
+        wait_until_ready=lambda: done.append("ready"),
+        wait_for_running=lambda: done.append("running"),
+    )
+    power = household._power(instance)  # noqa: SLF001
+    power.stop()
+    power.start({"input_boolean.a": "on"})
+    assert done == ["stop", "start with on", "ready", "running"]

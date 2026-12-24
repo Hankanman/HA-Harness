@@ -63,17 +63,19 @@ Times are lengths from the start of the script, with their unit: `3s`, `5m`,
 ```yaml
 restarts:
   - {at: 10m}            # stops, and starts again at once
-  - {at: 20m, for: 5m}   # stops, and stays down for five minutes
+  - {at: 20m, for: 5m}   # stops, and starts again five minutes later
 ```
 
 The rest of the script goes on while Home Assistant is down, unseen: a sensor that
 goes off meanwhile is off when it comes back, and everything else is as it was. Home
-Assistant takes a while to start, so leave half a minute or so before anything whose
+Assistant takes a while to stop and to start, so leave half a minute or so before anything whose
 exact moment matters. An event that falls due before it is back lands late, with a
-warning.
+warning, and so does a script that ends before then.
 
 - The time it is down isn't scored, as the integration has no answer to give. The
-  timeline shows it as `unavailable`.
+  timeline shows it as `unavailable`. No clear lag is timed for a room that was still
+  on when it stopped, and one that comes back off with someone still there counts as a
+  false clear.
 - A sensor can't be `unavailable` or `unknown` across a restart, and a button can't be
   pressed during one. Both are refused.
 
