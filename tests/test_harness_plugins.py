@@ -21,9 +21,9 @@ import yaml
 
 from harness import cli, instance as instance_module, plugins, sections, sources
 from harness.cli import running as cli_running
-from harness.house.loader import load_directory
+from harness.house.loader import load_directory, load_text
 from harness.instance import build
-from harness.plugins import aod
+from harness.plugins import PluginError, aod
 from harness.profiles import CHANNELS, PROFILES, ProfileError, get_profile
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -104,6 +104,57 @@ class TestBundledAod:
         assert bathrooms
         assert all(area[aod.CONF_WASP_ENABLED] for area in bathrooms)
         assert entry["options"][aod.CONF_AWAY_MODE_ENTITY]
+
+    @staticmethod
+    def _away(asked: str, name: str = "tiny") -> str | None:
+        house = load_text(
+            f"name: {name}\ndescription: One room\n"
+            "rooms:\n  lounge:\n    purpose: social\n"
+            "    sensors: {motion: 1, custom_binary: 2}\n"
+            "people: [{id: a, name: A, bedroom: lounge, role: home_worker}]\n"
+            f"integrations: {asked}\n"
+        )
+        entry = aod.config_entry(house, version=CONF_VERSION, minor=0)
+        return entry["options"].get(aod.CONF_AWAY_MODE_ENTITY)
+
+    @pytest.mark.parametrize(
+        ("asked", "entity"),
+        [
+            ("lounge.custom_binary_2", "binary_sensor.lounge_custom_binary_2"),
+            *(
+                (entity, entity)
+                for entity in (
+                    "binary_sensor.lounge_custom_binary_1",
+                    "input_boolean.mock_lounge_custom_binary_1",
+                    "binary_sensor.vacation_mode",
+                )
+            ),
+        ],
+    )
+    def test_a_house_names_its_away_entity(self, asked: str, entity: str) -> None:
+        assert self._away(f"{{aod: {{away_entity: {asked}}}}}") == entity
+        assert self._away(f"{{aod: {{away_entity: {asked}}}}}", "family") == entity
+
+    def test_no_away_entity_unless_asked_and_other_plugins_are_left_alone(self) -> None:
+        assert self._away("{}") is None
+        assert self._away("{thing: {whatever: 1}}") is None
+
+    @pytest.mark.parametrize(
+        ("asked", "message"),
+        [
+            (
+                "{away_entity: lounge.custom_binary_3}",
+                "has no 'lounge.custom_binary_3'",
+            ),
+            ("{away_entity: input_boolean.nope}", "has no 'input_boolean.nope'"),
+            ("{away: lounge.motion_1}", "unknown away"),
+        ],
+    )
+    def test_an_away_entity_the_house_lacks_is_refused(
+        self, asked: str, message: str
+    ) -> None:
+        with pytest.raises(PluginError, match=message):
+            self._away(f"{{aod: {asked}}}")
 
     def test_an_entry_version_it_cannot_write_is_refused(self, tmp_path) -> None:
         code = tmp_path / "code"

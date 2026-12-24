@@ -105,7 +105,12 @@ DECAY_HALF_LIFE = 0
 #: on whoever is in there.
 WASP_PURPOSES = frozenset({"bathroom"})
 
-#: Profiles whose away mode is wired to the household's vacation switch.
+#: What a house can ask of it, under ``integrations.aod``.
+HOUSE_AWAY_ENTITY = "away_entity"
+HOUSE_KEYS = frozenset({HOUSE_AWAY_ENTITY})
+
+#: Profiles whose away mode is wired to the household's vacation switch,
+#: unless they name another entity.
 AWAY_MODE_PROFILES = frozenset({"family"})
 
 #: Each person's sleep confidence threshold, the integration's default.
@@ -184,21 +189,57 @@ def area_config(area: AreaSpec, profile: Profile) -> dict[str, Any]:
     return config
 
 
+def away_entity(profile: Profile) -> str | None:
+    """The entity away mode follows in a house, if any.
+
+    ``integrations.aod.away_entity`` names it, as an entity id or as a room's
+    sensor (``lounge.custom_binary_1``).
+
+    Raises:
+        PluginError: If the house asks for something this plugin doesn't
+            know, or names an entity it doesn't build.
+    """
+    wanted = profile.integrations.get("aod", {})
+    if unknown := set(wanted) - HOUSE_KEYS:
+        raise PluginError(
+            f"integrations.aod: unknown {', '.join(sorted(map(str, unknown)))} "
+            f"(it takes {', '.join(sorted(HOUSE_KEYS))})"
+        )
+    if HOUSE_AWAY_ENTITY not in wanted:
+        return VACATION_SENSOR if profile.name in AWAY_MODE_PROFILES else None
+    name = str(wanted[HOUSE_AWAY_ENTITY])
+    room, _, sensor = name.partition(".")
+    for area in profile.areas:
+        if area.slug == room:
+            for channel, entities in area_entities(area).items():
+                for index, entity in enumerate(entities, start=1):
+                    if sensor == f"{channel}_{index}":
+                        return entity
+    if name in mock_config.built_entities(profile):
+        return name
+    raise PluginError(
+        f"integrations.aod.{HOUSE_AWAY_ENTITY}: the house has no {name!r} (an "
+        "entity id, or a room's sensor like lounge.custom_binary_1)"
+    )
+
+
 def entry_options(profile: Profile) -> dict[str, Any]:
     """The entry's integration-wide options a profile decides.
 
     A household's people are configured for sleep detection, each with
     their person entity, their sleep sensor and the area they sleep in --
-    for everyone whose bedroom the profile has an area for. A profile in
-    ``AWAY_MODE_PROFILES`` hands away mode the vacation switch.
+    for everyone whose bedroom the profile has an area for. Away mode gets
+    ``away_entity``.
 
     Args:
         profile: The profile being seeded.
 
     Returns:
-        The options mapping, empty for a profile without a household.
+        The options mapping.
     """
     options: dict[str, Any] = {}
+    if away := away_entity(profile):
+        options[CONF_AWAY_MODE_ENTITY] = away
     if profile.household is None:
         return options
     areas = {area.slug for area in profile.areas}
@@ -214,8 +255,6 @@ def entry_options(profile: Profile) -> dict[str, Any]:
     ]
     if people:
         options[CONF_PEOPLE] = people
-    if profile.name in AWAY_MODE_PROFILES:
-        options[CONF_AWAY_MODE_ENTITY] = VACATION_SENSOR
     return options
 
 

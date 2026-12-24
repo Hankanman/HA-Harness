@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from typing import Any
 
 from ..household import Household
 from .channels import CHANNELS, ChannelSpec, Fault, with_hold
@@ -229,12 +230,17 @@ class Profile:
         areas: The areas to create.
         household: The people who live there, or ``None`` for one routine
             chain per area.
+        integrations: What the house asks of an integration installed in it,
+            by its plugin's name. Only that plugin knows what it means.
     """
 
     name: str
     description: str
     areas: tuple[AreaSpec, ...] = field(default_factory=tuple)
     household: Household | None = None
+    integrations: Mapping[str, Mapping[str, Any]] = field(
+        default_factory=dict[str, Mapping[str, Any]]
+    )
 
     def __post_init__(self) -> None:
         """Reject areas that have nothing to generate occupancy from."""

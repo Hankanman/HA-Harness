@@ -541,3 +541,11 @@ def test_a_phone_that_drops_off_when_away_needs_a_phone() -> None:
     )
     with pytest.raises(ProfileError, match="they carry no phone"):
         load_text(text, "mine.yaml")
+
+
+def test_what_a_house_asks_of_an_integration_is_a_mapping() -> None:
+    text = SMALL + "integrations: {thing: {a: 1}}\n"
+    assert load_text(text).integrations == {"thing": {"a": 1}}
+    assert load_text(SMALL).integrations == {}
+    with pytest.raises(ProfileError, match="integrations.thing"):
+        load_text(SMALL + "integrations: {thing: yes}\n")

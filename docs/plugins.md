@@ -150,7 +150,7 @@ What `configure`, `seed_history` and `after_create` are told:
 | Field | Meaning |
 | --- | --- |
 | `config_dir` | The instance directory. |
-| `profile` | The `Profile` being built (`harness.profiles`): its `areas`, each with `slug`, `name`, `purpose`, `floor`, `adjacent` and sensor channels, and its `household`, if any. |
+| `profile` | The `Profile` being built (`harness.profiles`): its `areas`, each with `slug`, `name`, `purpose`, `floor`, `adjacent` and sensor channels, its `household`, if any, and its `integrations`: what a [profile file](houses.md#for-an-integration) asks of each plugin by name, for `configure` to check and use. |
 | `code_dir` | The installed integration's code, `custom_components/<domain>`, whatever its source. Read its `const.py` or `manifest.json` here to decide what shape of entry to write. |
 | `options` | Every parsed command-line option (`vars(args)`). |
 | `time_zone`, `days`, `seed`, `until` | As given to `new`. |
@@ -179,8 +179,9 @@ for the full list.
 configured for the profile: one area per room pointed at its mock sensors,
 adjacency from the profile, Wasp in Box on bathrooms, and the household's
 people set up for sleep detection (everyone with a sleep sensor whose bedroom
-the profile has an area for). Away mode is pointed at the household's
-vacation switch only in a profile named `family`.
+the profile has an area for). Away mode is pointed at the entity the profile
+[names](houses.md#for-an-integration), or at the household's vacation switch in a
+profile named `family`.
 
 It reads the entry version from the installed code's `const.py` and writes
 versions 20 and 21 (releases from 2026.11 on); it refuses others rather than
