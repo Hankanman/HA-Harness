@@ -179,6 +179,7 @@ kitchen:
 | `flapping` | Bursts of on/off every few seconds for a few minutes, a couple of times a day. |
 | `loses_presence` | Reports nobody there for two to ten minutes at a time, about every other hour the room is occupied. It only removes what the sensor reported, so it never comes on in an empty room. |
 | `timer` | Also comes on by itself 09:30-11:00 and 13:30-15:00 every day, whoever is home: a TV on a timer, for away mode to see through. |
+| `unavailable_when_off` | `unavailable` whenever it would say `off`: a TV or PC that drops off the network when it is switched off. For `media`, `desk` and `appliance`. |
 
 `family` ships with three: the kitchen's second motion sensor drops out, the
 dishwasher (appliance 3) sticks on, and the living room's media is on a timer.
@@ -192,6 +193,21 @@ only takes `silent`, `offline` and `dropouts`; the loader refuses the other
 kinds for it, and an `index` past the room's count of that sensor, rather than
 ignore them. The live simulation doesn't drive `silent` or `offline` sensors
 at all; it drives the others with their faults.
+
+A dead sensor is `silent` (it never fires) or `offline` (it is there but
+unavailable). A room whose only PIR has died, next to one that works:
+
+```yaml
+hall:
+  sensors: {motion: 1}
+  faults: [{sensor: motion, kind: silent}]
+kitchen:
+  sensors: {motion: 1}
+```
+
+A phone can drop off too. With `phone_unavailable_when_away: true` on a
+[person](houses.md#people-visitors-and-pets), their tracker and their `<name> Area` sensor are
+`unavailable` while the phone is away instead of saying so.
 
 ## The mock devices
 

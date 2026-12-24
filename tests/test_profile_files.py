@@ -455,6 +455,10 @@ def test_the_duplicate_id_reported_is_always_the_same_one() -> None:
             "a temperature sensor reads numbers, so only dropouts, offline, silent",
         ),
         ("{sensor: temperature, kind: timer}", "so only dropouts, offline, silent"),
+        (
+            "{sensor: motion, kind: unavailable_when_off}",
+            "is for things with a power switch: appliance, desk, media",
+        ),
         ("{sensor: motion, index: 9, kind: stuck}", "the room has 1 motion sensor"),
         ("{sensor: motion, index: 0, kind: stuck}", "a whole number from 1"),
         ("{sensor: motion, index: 1.5, kind: stuck}", "a whole number from 1"),
@@ -525,4 +529,15 @@ def test_a_name_used_before_it_is_set_says_where() -> None:
     with pytest.raises(
         ProfileError, match=r"routine\[0\]\.stays\[0\]\.from: 'soon' is not set"
     ):
+        load_text(text, "mine.yaml")
+
+
+def test_a_phone_that_drops_off_when_away_needs_a_phone() -> None:
+    text = _small(
+        **{
+            "    name: Sam\n": "    name: Sam\n    phone: false\n"
+            "    phone_unavailable_when_away: true\n"
+        }
+    )
+    with pytest.raises(ProfileError, match="they carry no phone"):
         load_text(text, "mine.yaml")
