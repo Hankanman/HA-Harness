@@ -1,0 +1,402 @@
+"""Tests for playing a scenario against an instance."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+import json
+from pathlib import Path
+import sqlite3
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from harness import cli, play, scenario, score
+from harness.client import ApiError
+from harness.instance import Instance
+from harness.instance.base import MARKER
+from harness.mock_config import device_spec, knob_entity
+from harness.profiles import CHANNELS, PROFILES
+
+HOUSE = """
+name: tiny
+description: Two rooms
+rooms:
+  lounge:
+    purpose: social
+    sensors: {motion: 2, media: 1, temperature: 1, button: 1}
+    faults: [{sensor: motion, index: 2, kind: dropouts}]
+    occupancy: {night: 0, morning: 0.5, day: 0.5, evening: 0.5}
+  hall:
+    purpose: utility
+    sensors: {motion: 1}
+    occupancy: {night: 0, morning: 0, day: 0, evening: 0}
+"""
+
+
+def entity_for(slug: str) -> str:
+    return f"binary_sensor.{slug}_occupied"
+
+
+class Clock:
+    """A clock that only moves when something sleeps on it."""
+
+    def __init__(self) -> None:
+        self.now = 100.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+class House:
+    """Home Assistant as the player sees it: sensors that mirror helpers."""
+
+    def __init__(self, profile, clock: Clock) -> None:
+        self.clock = clock
+        self.found: dict[str, str] = {entity_for(a.slug): "off" for a in profile.areas}
+        self.mirrors: dict[str, str] = {}
+        self.calls: list[tuple[float, str, str]] = []
+        self.presses = 0
+        self.broken: set[str] = set()
+        for area in profile.areas:
+            for channel, count in area.channels.items():
+                spec = CHANNELS[channel]
+                for index in range(1, count + 1):
+                    knob = knob_entity(area, channel, index)
+                    self.found[knob] = "20.0" if spec.is_numeric else spec.idle_state
+                    self.found[f"{knob}_online".replace("select", "boolean")] = "on"
+        for entity in device_spec(profile)["entities"]:
+            self.mirrors[entity["knob"]] = entity["entity_id"]
+            self.found[entity["entity_id"]] = self.found[entity["knob"]]
+
+    def states(self) -> list[dict[str, Any]]:
+        return [{"entity_id": e, "state": s} for e, s in self.found.items()]
+
+    def state(self, entity: str) -> dict[str, Any] | None:
+        if entity not in self.found:
+            return None
+        return {"state": self.found[entity], "attributes": {"friendly_name": entity}}
+
+    def set_state(self, knob: str, state: str) -> None:
+        self.calls.append((self.clock() - 100, knob, state))
+        if knob in self.broken:
+            raise ApiError("no")
+        if state == scenario.PRESS:
+            self.presses += 1
+            return
+        changed, self.found[knob] = self.found[knob] != state, state
+        # As in Home Assistant, setting a helper to what it is changes nothing.
+        if changed and knob in self.mirrors:
+            self.found[self.mirrors[knob]] = state
+
+    def post(self, path: str, payload: dict[str, Any]) -> None:
+        assert payload["attributes"], "an overwritten state keeps its attributes"
+        self.found[path.removeprefix("/api/states/")] = payload["state"]
+
+    def call_service(self, domain: str, service: str, data: dict[str, str]) -> None:
+        assert (domain, service) == ("homeassistant", "update_entity")
+        knob = next(k for k, e in self.mirrors.items() if e == data["entity_id"])
+        self.found[data["entity_id"]] = self.found[knob]
+
+
+@pytest.fixture
+def load(tmp_path: Path):
+    (tmp_path / "tiny.yaml").write_text(HOUSE)
+
+    def _load(events: str = "[]", extra: str = "", top: str = "") -> scenario.Scenario:
+        path = tmp_path / "it.yaml"
+        path.write_text(
+            f"profile: tiny.yaml\nduration: 10m\n{top}\n"
+            f"rooms:\n  lounge:\n    events: {events}\n{extra}"
+        )
+        return scenario.load(path)
+
+    return _load
+
+
+def _play(script: scenario.Scenario, watch: str | None = None):
+    """Play a script; returns the house, what was played and what ``watch`` showed."""
+    clock = Clock()
+    house = House(script.profile, clock)
+    seen: list[str] = []
+    played = play.play(
+        house,  # type: ignore[arg-type]
+        script,
+        log=lambda _line: seen.append(house.found[watch]) if watch else None,
+        sleep=clock.sleep,
+        clock=clock,
+    )
+    return house, played, seen
+
+
+class TestPlaying:
+    def test_events_land_when_they_say_and_it_runs_to_the_end(self, load) -> None:
+        script = load(
+            "[{at: 3s, sensor: motion_1, state: on, for: 7s},"
+            " {at: 5s, sensor: media_1, state: playing}]"
+        )
+        house, played, _ = _play(script)
+        assert house.calls == [
+            (3, "input_boolean.mock_lounge_motion_1", "on"),
+            (5, "input_select.mock_lounge_media_1", "playing"),
+            (10, "input_boolean.mock_lounge_motion_1", "off"),
+        ]
+        assert house.clock() == 700
+        assert played.end - played.start == timedelta(minutes=10)
+        assert played.latest == 0
+
+    def test_unavailable_and_back_to_the_same_state(self, load) -> None:
+        # The helper never moved, so nothing but being told brings it back.
+        script = load(
+            "[{at: 1s, sensor: media_1, state: playing},"
+            " {at: 2s, sensor: media_1, state: unavailable, for: 5s}]"
+        )
+        _, _, seen = _play(script, "media_player.lounge_media_1")
+        assert seen == ["playing", "unavailable", "playing"]
+
+    def test_a_number_goes_back_to_its_reading(self, load) -> None:
+        script = load("[{at: 1s, sensor: temperature_1, state: 25, for: 5s}]")
+        _, _, seen = _play(script, "sensor.lounge_temperature_1")
+        assert seen == ["25", "20.0"]
+
+    def test_a_button_coming_back_is_not_pressed_again(self, load) -> None:
+        script = load(
+            "[{at: 1s, sensor: button_1, state: press},"
+            " {at: 2s, sensor: button_1, state: unavailable, for: 5s}]"
+        )
+        house, _, _ = _play(script)
+        assert house.presses == 1
+
+    def test_a_failed_change_stops_it_and_says_when(self, load) -> None:
+        script = load("[{at: 90s, sensor: motion_1, state: on}]")
+        clock = Clock()
+        house = House(script.profile, clock)
+        house.broken.add("input_boolean.mock_lounge_motion_1")
+        with pytest.raises(play.PlayError, match="at 0:01:30: no"):
+            play.play(house, script, sleep=clock.sleep, clock=clock)  # type: ignore[arg-type]
+
+    def test_a_sensor_that_does_not_follow_stops_it(self, load) -> None:
+        script = load("[{at: 0s, sensor: motion_1, state: on}]")
+        clock = Clock()
+        house = House(script.profile, clock)
+        house.mirrors.clear()
+        with pytest.raises(play.PlayError, match="shows 'off', not 'on'"):
+            play.play(house, script, sleep=clock.sleep, clock=clock)  # type: ignore[arg-type]
+
+
+class TestSettling:
+    def _settle(self, script, clear_after: float | None, left_on: str | None = None):
+        clock = Clock()
+        house = House(script.profile, clock)
+        house.found[entity_for("hall")] = "on"
+        if left_on:
+            house.found[left_on] = "on"
+
+        def sleep(seconds: float) -> None:
+            clock.sleep(seconds)
+            if clear_after is not None and clock() - 100 >= clear_after:
+                house.found[entity_for("hall")] = "off"
+
+        busy = play.settle(
+            house,  # type: ignore[arg-type]
+            script,
+            entity_for,
+            sleep=sleep,
+            clock=clock,
+        )
+        return busy, clock() - 100, house
+
+    def test_it_waits_for_every_room_to_stay_clear(self, load) -> None:
+        busy, took, house = self._settle(
+            load(), 60, left_on="input_boolean.mock_lounge_motion_1"
+        )
+        assert busy == []
+        assert took == 60 + play.QUIET_SECONDS
+        # A sensor left on is stilled; ones already idle are left alone.
+        assert house.calls == [(0, "input_boolean.mock_lounge_motion_1", "off")]
+
+    def test_it_names_a_room_that_never_clears(self, load) -> None:
+        busy, took, _ = self._settle(load(top="settle: 1m"), None)
+        assert (busy, took) == ([entity_for("hall")], 60)
+
+    def test_a_scripted_room_needs_an_entity(self, load) -> None:
+        script = load()
+        clock = Clock()
+        with pytest.raises(play.PlayError, match=r"sensor\.lounge doesn't exist"):
+            play.settle(House(script.profile, clock), script, "sensor.{}".format)  # type: ignore[arg-type]
+
+    def test_a_peak_that_does_not_exist_is_refused_before_the_wait(self, load) -> None:
+        script = load(extra="    peak: sensor.nothing\n")
+        clock = Clock()
+        with pytest.raises(play.PlayError, match=r"sensor\.nothing doesn't exist"):
+            play.settle(
+                House(script.profile, clock),  # type: ignore[arg-type]
+                script,
+                entity_for,
+                sleep=clock.sleep,
+                clock=clock,
+            )
+        assert clock() == 100
+
+    def test_a_household_is_home_and_awake(self) -> None:
+        profile = PROFILES["family"]
+        assert profile.household is not None
+        wanted = play.still_house(profile)
+        home = [k for k in wanted if k.endswith("_home") and "_person_" in k]
+        assert len(home) >= len(profile.household.people)
+        assert all(wanted[knob] == "on" for knob in home)
+        assert all(wanted[k] in ("off", "0") for k in wanted if "sleep" in k)
+
+
+def _record(path: Path, start: datetime, states: list[tuple[str, float, str]]) -> None:
+    """A recorder database holding ``(entity, seconds after start, state)``."""
+    db = sqlite3.connect(path / "home-assistant_v2.db")
+    db.execute("CREATE TABLE states_meta (metadata_id INTEGER, entity_id TEXT)")
+    db.execute(
+        "CREATE TABLE states (metadata_id INTEGER, state TEXT, last_updated_ts REAL)"
+    )
+    ids = {entity: n for n, entity in enumerate(dict.fromkeys(e for e, _, _ in states))}
+    db.executemany(
+        "INSERT INTO states_meta VALUES (?, ?)", [(n, e) for e, n in ids.items()]
+    )
+    db.executemany(
+        "INSERT INTO states VALUES (?, ?, ?)",
+        [(ids[e], state, start.timestamp() + at) for e, at, state in states],
+    )
+    db.commit()
+    db.close()
+
+
+class TestResults:
+    def test_the_truth_the_answer_and_the_peak(self, load, tmp_path) -> None:
+        script = load(
+            extra=(
+                "    occupied: [{from: 0s, to: 2m}]\n    peak: sensor.lounge_chance\n"
+            )
+        )
+        start = datetime.now(UTC) - timedelta(hours=1)
+        played = play.Played(start, start + timedelta(minutes=10), 0.0)
+        play.write_truth(tmp_path, script, played)
+        lounge, chance = entity_for("lounge"), "sensor.lounge_chance"
+        _record(
+            tmp_path,
+            start,
+            [
+                (lounge, -900, "on"),
+                (lounge, -600, "off"),
+                (lounge, 30, "on"),
+                (lounge, 40, "on"),  # only an attribute changed
+                (lounge, 240, "off"),
+                (lounge, 700, "on"),  # after the script
+                (chance, -900, "0.99"),
+                (chance, -600, "0.1"),
+                (chance, 30.2, "0.8"),
+                (chance, 30.4, "0.95"),  # for a fifth of a second
+                (chance, 30.6, "0.7"),
+                (chance, 50, "unavailable"),
+                (chance, 700, "1"),
+            ],
+        )
+        (result,) = play.results(tmp_path, script, played, entity_for)
+        assert result.before == "off"
+        assert [(round(at), state) for at, state in result.changes] == [
+            (30, "on"),
+            (240, "off"),
+        ]
+        assert result.score.missed_minutes == 0.5
+        assert result.score.false_minutes == 2
+        assert result.peak == (0.95, pytest.approx(30.4, abs=0.01))
+        text = play.format_results([result])
+        assert "0:00:30  on" in text
+        assert "0.5 min missed, 2.0 min falsely on" in text
+        assert "peaked at 0.95, 0:00:30.4 in" in text
+
+    def test_an_entity_with_no_history_is_an_error(self, load, tmp_path) -> None:
+        script = load()
+        start = datetime.now(UTC) - timedelta(hours=1)
+        played = play.Played(start, start + timedelta(minutes=10), 0.0)
+        play.write_truth(tmp_path, script, played)
+        _record(tmp_path, start, [("sensor.x", 0, "1")])
+        with pytest.raises(play.PlayError, match="nothing was recorded"):
+            play.results(tmp_path, script, played, entity_for)
+
+
+class TestCommand:
+    @pytest.fixture
+    def built(self, monkeypatch, tmp_path) -> list[dict[str, Any]]:
+        """Stand in for building and running Home Assistant."""
+        monkeypatch.chdir(tmp_path)
+        made: list[dict[str, Any]] = []
+
+        def create(path: Path, **options: Any) -> Any:
+            made.append(options)
+            path.mkdir(parents=True)
+            (path / MARKER).write_text(json.dumps({"building": True}))
+            return SimpleNamespace(path=path)
+
+        monkeypatch.setattr(Instance, "create", create)
+        monkeypatch.setattr(
+            "harness.plugins.household._play_in", lambda *_: ([], ["it was late"])
+        )
+        return made
+
+    def _run(self, tmp_path: Path, *options: str) -> int:
+        return cli.main(["scenario", str(tmp_path / "it.yaml"), *options])
+
+    def test_without_an_integration_nothing_is_built(
+        self, load, built, tmp_path
+    ) -> None:
+        load()
+        assert self._run(tmp_path) == 0
+        assert built == []
+
+    @pytest.mark.parametrize("keep", [False, True])
+    def test_it_learns_in_the_scenarios_house(
+        self, load, built, tmp_path, capsys, keep: bool
+    ) -> None:
+        load(top="learn: 3")
+        options = ["--with", "household", "--entity", "binary_sensor.{area}_x"]
+        assert self._run(tmp_path, *options, *(["--keep"] if keep else [])) == 0
+        assert "warning: it was late" in capsys.readouterr().err
+        assert built[0]["days"] == 3
+        assert built[0]["profile_name"] == str(tmp_path / "tiny.yaml")
+        assert bool(list((tmp_path / "instances").iterdir())) is keep
+
+    def test_nothing_to_grade_is_refused_before_building(
+        self, load, built, tmp_path, capsys
+    ) -> None:
+        load()
+        assert self._run(tmp_path, "--with", "household") == 2
+        assert "pass --entity" in capsys.readouterr().err
+        assert built == []
+
+    def test_a_failure_leaves_the_instance(
+        self, load, built, tmp_path, monkeypatch, capsys
+    ) -> None:
+        def fail(*_: Any) -> None:
+            raise play.PlayError("at 0:00:01: no")
+
+        monkeypatch.setattr("harness.plugins.household._play_in", fail)
+        load()
+        options = ("--with", "household", "--entity", "binary_sensor.{area}_x")
+        assert self._run(tmp_path, *options) == 2
+        assert "at 0:00:01: no" in capsys.readouterr().err
+        assert len(list((tmp_path / "instances").iterdir())) == 1
+
+
+def test_the_truth_is_added_to_what_was_lived(load, tmp_path) -> None:
+    script = load(extra="    occupied: [{from: 1m, to: 2m}]\n")
+    start = datetime.now(UTC) - timedelta(hours=1)
+    lived = (start - timedelta(days=1), start - timedelta(hours=1))
+    log = score.TruthLog(tmp_path / score.TRUTH_FILE)
+    log.window(*lived)
+    play.write_truth(
+        tmp_path, script, play.Played(start, start + timedelta(minutes=10), 0.0)
+    )
+    truth = score.load_truth(tmp_path)
+    assert truth.covered == [lived, (start, start + timedelta(minutes=10))]
+    minute = timedelta(minutes=1)
+    assert truth.occupied == {"Lounge": [(start + minute, start + 2 * minute)]}

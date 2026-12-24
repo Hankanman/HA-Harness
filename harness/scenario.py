@@ -54,8 +54,9 @@ class Event:
         channel: The kind of sensor.
         index: Which of the room's sensors of that kind, from 1.
         entity: Its entity id.
-        state: The state it takes; ``None`` for the reading it had before the
-            script, for a numeric sensor whose ``for`` ends.
+        state: The state it takes; ``None`` when a ``for`` ends on a numeric
+            sensor (the reading it had before the script) or a button (when
+            it was last pressed).
     """
 
     at: float
@@ -94,7 +95,6 @@ class Scenario:
         learn: Days lived through the backfill before the script.
         settle: Seconds to wait at most for the rooms to clear first.
         duration: How long the script runs, in seconds.
-        sample: Seconds between readings of ``peak``.
         rooms: What happens in each room it mentions.
     """
 
@@ -104,7 +104,6 @@ class Scenario:
     learn: int
     settle: float
     duration: float
-    sample: float
     rooms: tuple[RoomScript, ...]
 
 
@@ -218,6 +217,8 @@ def _events(value: Any, area: AreaSpec, duration: float, where: str) -> list[Eve
                     f"{here}.for: lasts until {until:g}s, but the script ends at "
                     f"{duration:g}s; leave it out to hold to the end"
                 )
+            if spec.model == MODEL_BUTTON:
+                before = None  # back to when it was last pressed, not a press
             events.append(Event(until, channel, index, entity, before))
             last[entity] = (before, at, until)
     # What ends a hold comes before what starts at the same moment.
@@ -287,7 +288,7 @@ def _scenario(data: Mapping[str, Any], path: Path) -> Scenario:
     _keys(
         data,
         "the file",
-        {"name", "profile", "learn", "settle", "duration", "sample", "rooms"},
+        {"name", "profile", "learn", "settle", "duration", "rooms"},
         ("profile", "duration", "rooms"),
     )
     profile, reference = _house(data["profile"], path.parent)
@@ -300,9 +301,8 @@ def _scenario(data: Mapping[str, Any], path: Path) -> Scenario:
         profile=profile,
         reference=reference,
         learn=_whole(data.get("learn", 0), "learn"),
-        settle=_seconds(data.get("settle", "10m"), "settle"),
+        settle=_seconds(data.get("settle", "30m"), "settle"),
         duration=duration,
-        sample=_positive(data.get("sample", "1s"), "sample"),
         rooms=tuple(
             _room(str(slug), room, profile, duration) for slug, room in rooms.items()
         ),
@@ -329,18 +329,18 @@ def load(path: Path) -> Scenario:
         raise ScenarioError(f"{path}: {err}") from None
 
 
+def clock_text(seconds: float) -> str:
+    """Seconds into the script as ``0:05:10`` or ``0:00:02.5``."""
+    whole, part = divmod(round(seconds * 10), 10)
+    return f"{timedelta(seconds=whole)}{f'.{part}' if part else ''}"
+
+
 def describe(scenario: Scenario) -> str:
     """The script as it will be played, by room, with the real entity ids."""
-
-    def clock(seconds: float) -> str:
-        whole = timedelta(seconds=int(seconds))
-        part = f"{seconds % 1:.3f}"[1:].rstrip("0").rstrip(".")
-        return f"{whole}{part}"
-
     learnt = f"{scenario.learn} days learnt first, then " if scenario.learn else ""
     lines = [
         scenario.name,
-        f"  {scenario.profile.name}: {learnt}{clock(scenario.duration)} in real time",
+        f"  {scenario.profile.name}: {learnt}{clock_text(scenario.duration)} in real time",
     ]
     for room in scenario.rooms:
         lines += ["", f"{room.area.name} ({room.area.slug})"]
@@ -353,7 +353,7 @@ def describe(scenario: Scenario) -> str:
         if not room.occupied:
             lines.append("  nobody is ever there")
         lines += [
-            f"  {clock(at):>10}  {text}"
+            f"  {clock_text(at):>10}  {text}"
             for at, text in sorted(moments, key=lambda moment: moment[0])
         ]
     return "\n".join(lines)

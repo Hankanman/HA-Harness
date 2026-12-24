@@ -239,11 +239,24 @@ to look into. See [Comparing two versions](scoring.md#comparing-two-versions).
 ## `scenario`
 
 ```bash
-harness scenario FILE
+harness scenario FILE [--with INTEGRATION ...] [--entity TEMPLATE] [--seed N]
+                 [--time-zone ZONE] [--keep]
 ```
 
-Check a [scenario file](scenarios.md) and print it as a timeline. Exits with
-status 2 if it can't be used.
+Check a [scenario file](scenarios.md) and print it as a timeline. With `--with`,
+also play it in real time in an instance of its own, and show what the
+integration made of it.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--with INTEGRATION` | | What to play it against, as for `new`. Repeat for more. |
+| `--entity TEMPLATE` | the integration's | The entity to grade per area, as for `score`. |
+| `--seed N`, `--time-zone ZONE` | `1234`, `Europe/London` | For the days learnt first, as for `new`. |
+| `--keep` | | Keep the instance (`instances/scenario-...`), stopped. |
+
+Plugins' options for `new` work here too. Exits with status 2 if the file can't
+be used or the script can't be played as written; the instance is then left to
+look into.
 
 ## `snapshot`
 

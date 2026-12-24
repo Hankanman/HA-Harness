@@ -4,12 +4,9 @@ A [house](houses.md) lives days drawn at random. A scenario is one fixed
 situation in one of those houses, written down so it can be played again
 exactly: "the mmWave sticks on, and they leave after five minutes".
 
-For now the harness reads a scenario, checks it and shows it. Playing it against
-an integration is the next step
-([#67](https://github.com/Hankanman/HA-Harness/issues/67)).
-
 ```bash
-harness scenario stuck.yaml
+harness scenario stuck.yaml                       # check it and show it
+harness scenario stuck.yaml --with aod@ref:next   # and play it
 ```
 
 ## A scenario file
@@ -54,8 +51,7 @@ Living Room (living_room)
 | `duration` | required | How long the script runs, in real time. |
 | `rooms` | required | What happens, by room. A room that isn't mentioned stays still, with nobody in it. |
 | `learn` | `0` | Days lived first, on a fast clock, for the integration to learn from. |
-| `settle` | `10m` | How long to wait, at most, for the rooms to clear before the script starts. |
-| `sample` | `1s` | How often each `peak` is read. |
+| `settle` | `30m` | How long to wait, at most, for the rooms to clear before the script starts. |
 
 Times are lengths from the start of the script, with their unit: `3s`, `5m`,
 `1h30m`, `0.5s`.
@@ -77,9 +73,46 @@ Times are lengths from the start of the script, with their unit: `3s`, `5m`,
 | `state` | What it reports: `on` or `off`, a number, one of the words its kind uses (`playing`, `locked`), `press` for a button, or `unavailable` or `unknown`. |
 | `for` | Put it back after this long, to what it was before. Without it, it stays. |
 
-Every sensor starts idle, except those that read numbers, which start at whatever
-they last read.
+Every sensor starts idle, except those that read numbers, which start at an empty
+room's usual reading. Everyone who lives there is at home and awake throughout,
+with their phone in no known room.
 
 The file is checked as it is read. A room or sensor the house doesn't have, a
 state the sensor can't take, events out of order or past the end, and a key given
 twice are all refused, naming the place in the file.
+
+## Playing it
+
+`--with` builds an instance of its own, lives the `learn` days in it, starts Home
+Assistant and stills the house. Once every room has been clear for ten seconds it
+plays the script in real time, because an integration's decay and timeouts run on
+Home Assistant's own clock: a 40 minute script takes 40 minutes, on top of the
+building and the settling.
+
+Then it puts what really happened and what the integration said on one timeline
+for each room in the script:
+
+```text
+Living Room (binary_sensor.living_room_hello_occupied)
+       start  off
+     0:00:05  * someone is there
+     0:00:05  on
+     0:01:10  * nobody is there
+         end  on
+  right 38.9% of the time, 0.0 min missed, 1.8 min falsely on
+```
+
+A room with a `peak` also gets that entity's highest value and when it reached
+it. This is read from everything Home Assistant recorded, so a value that lasted
+a fraction of a second still counts.
+
+- **A room that never clears:** a room can still be on from the days just lived.
+  If one is when `settle` runs out, the script plays anyway, with a warning that
+  is repeated under the result. Give it a longer `settle`.
+- **A script that can't be played as written:** if a sensor can't be moved, or
+  doesn't then show what the script says, the run stops with an error rather than
+  giving a result about something else.
+- **A busy machine:** an event that lands a second or more late is marked, and
+  warned about.
+
+The instance is deleted afterwards unless you pass `--keep`.
