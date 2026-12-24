@@ -257,6 +257,7 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
             "faults",
             "hold",
             "shares",
+            "metadata",
             "wifi_covers",
             "occupancy",
         },
@@ -375,6 +376,7 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
         shares=_names(
             spec.get("shares", []), f"{where}.shares", "sensors, like kitchen.motion_1"
         ),
+        metadata=_metadata(spec.get("metadata", {}), f"{where}.metadata", sensors),
         wifi_covers=_names(spec.get("wifi_covers", []), f"{where}.wifi_covers"),
         occupancy=occupancy,
     )
@@ -390,6 +392,56 @@ def _hold(value: Any, where: str) -> float:
             f"{where}: seconds, from 1 to {_LONGEST_HOLD} (got {value!r})"
         )
     return float(value)
+
+
+def _numbered(name: str, where: str, sensors: Mapping[str, Any]) -> tuple[str, int]:
+    """One of the room's sensors by kind and number, ``motion_2``."""
+    channel, _, number = name.rpartition("_")
+    if number not in map(str, range(1, sensors.get(channel, 0) + 1)):
+        raise ProfileError(
+            f"{where}: not one of the room's sensors (write the kind and number, "
+            "like motion_2)"
+        )
+    return channel, int(number)
+
+
+def _device_class(value: Any, channel: str, where: str) -> str | None:
+    """A binary sensor's class, or ``none``, which any plain sensor can have."""
+    domain = CHANNELS[channel].domain
+    if domain not in ("binary_sensor", "sensor"):
+        raise ProfileError(f"{where}: a {channel} has none to change")
+    if value == "none":
+        return None
+    if domain == "sensor":
+        raise ProfileError(f"{where}: a {channel} can only have none (got {value!r})")
+    from homeassistant.components.binary_sensor import BinarySensorDeviceClass  # noqa: PLC0415 -- slow
+
+    if value not in (known := [str(each) for each in BinarySensorDeviceClass]):
+        raise ProfileError(f"{where}: none, or one of {', '.join(known)}")
+    return str(value)
+
+
+def _metadata(
+    value: Any, where: str, sensors: Mapping[str, Any]
+) -> dict[str, dict[str, str | None]]:
+    """What a room's sensors are called and said to be, by ``channel:index``."""
+    found: dict[str, dict[str, str | None]] = {}
+    for key, raw in _mapping(value, where).items():
+        here = f"{where}.{key}"
+        channel, index = _numbered(str(key), here, sensors)
+        raw = _mapping(raw, here)
+        _keys(raw, here, {"name", "device_class"})
+        given: dict[str, str | None] = {}
+        if "name" in raw:
+            if not isinstance(raw["name"], str) or not raw["name"].strip():
+                raise ProfileError(f"{here}.name: expected some text")
+            given["name"] = raw["name"]
+        if "device_class" in raw:
+            given["device_class"] = _device_class(
+                raw["device_class"], channel, f"{here}.device_class"
+            )
+        found[f"{channel}:{index}"] = given
+    return found
 
 
 def _holds(
@@ -409,15 +461,8 @@ def _holds(
         if name in sensors:
             channel, indexes = name, range(1, sensors[name] + 1)
         else:
-            channel, _, number = name.rpartition("_")
-            if not number.isdecimal() or not (
-                1 <= int(number) <= sensors.get(channel, 0)
-            ):
-                raise ProfileError(
-                    f"{here}: not one of the room's sensors (write a kind, like "
-                    "motion, or one of them, like motion_2)"
-                )
-            indexes = range(int(number), int(number) + 1)
+            channel, index = _numbered(name, here, sensors)
+            indexes = range(index, index + 1)
         if channel not in HOLD_CHANNELS:
             raise ProfileError(
                 f"{here}: only {', '.join(sorted(HOLD_CHANNELS))} have a hold time"

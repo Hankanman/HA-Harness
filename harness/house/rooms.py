@@ -105,6 +105,9 @@ class AreaSpec:
         devices: Sensors that share one physical device, as groups of
             ``"channel:index"`` (``("motion:1", "mmwave:1")`` is a combined
             PIR and mmWave sensor). Every other sensor is its own device.
+        metadata: What a sensor's integration calls it (``name``) and says it
+            is (``device_class``, ``None`` for nothing), by
+            ``channel:index``, where that isn't the usual.
         holds: How long its PIRs and mmWaves hold on, in seconds, by
             ``"channel:index"``. One that isn't here has its kind's own.
         shares: Other rooms' sensors that are listed in this one too, as
@@ -138,6 +141,9 @@ class AreaSpec:
     damp: float = 0.0
     shares: tuple[str, ...] = ()
     holds: Mapping[str, float] = field(default_factory=dict[str, float])
+    metadata: Mapping[str, Mapping[str, str | None]] = field(
+        default_factory=dict[str, Mapping[str, str | None]]
+    )
 
     def device_key(self, channel: str, index: int) -> str:
         """The device a sensor belongs to, as a key unique in the profile.

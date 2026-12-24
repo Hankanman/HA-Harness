@@ -198,6 +198,26 @@ A range is drawn from the sensor's own name, so a sensor has the same hold in
 every run and under every seed. Changing one sensor's hold leaves every other
 sensor's history as it was.
 
+### Untidy sensors
+
+Every sensor is named after its room and kind, and says what it is with a device
+class. In a real home many don't: they keep the name they were paired with, have no
+class, or have one that says little. An integration that tells kinds of sensor apart
+by either gets no help from those. A room can describe them:
+
+```yaml
+hall:
+  sensors: {motion: 2, mmwave: 1}
+  metadata:
+    motion_1: {name: Sensor 3, device_class: none}
+    motion_2: {device_class: occupancy}
+    mmwave_1: {name: Hall sensor}
+```
+
+`device_class` is `none`, or for a binary sensor any of Home Assistant's classes. The
+name is the entity's, and its device's unless `devices` groups it with others. The
+entity id stays `binary_sensor.hall_motion_1`, and so does what the sensor does.
+
 ### Faults
 
 Any sensor can be made to misbehave with a `faults` entry on its room:
