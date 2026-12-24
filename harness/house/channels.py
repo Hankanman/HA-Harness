@@ -546,6 +546,11 @@ FAULT_LOSES_PRESENCE = "loses_presence"
 #: or radio on a timer): on top of its own use, for ``TIMER_SPANS``. What
 #: away mode (#584) is meant to see through in an empty house.
 FAULT_TIMER = "timer"
+#: Unavailable instead of idle: a TV or PC that drops off the network when it
+#: is switched off, so its entity never says ``off``.
+FAULT_UNAVAILABLE_WHEN_OFF = "unavailable_when_off"
+#: The kinds it makes sense for: things with a power switch.
+SWITCHED_OFF_CHANNELS = frozenset({"media", "desk", "appliance"})
 #: The local times a ``FAULT_TIMER`` sensor is on each day, as
 #: ``(hour, minute, hour, minute)``: mid-morning and early afternoon, when
 #: the family's house is often empty on weekdays.

@@ -65,6 +65,8 @@ from .channels import (
     FAULT_SILENT,
     FAULT_STUCK,
     FAULT_TIMER,
+    FAULT_UNAVAILABLE_WHEN_OFF,
+    SWITCHED_OFF_CHANNELS,
     Fault,
 )
 from .rooms import FLOORS, AreaSpec, OccupancySpec, Profile, day_routine
@@ -91,6 +93,7 @@ _FAULTS = frozenset(
         FAULT_SILENT,
         FAULT_STUCK,
         FAULT_TIMER,
+        FAULT_UNAVAILABLE_WHEN_OFF,
     }
 )
 #: What can go wrong with a sensor that reads numbers: the other faults
@@ -311,6 +314,14 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
                 f"{', '.join(sorted(_NUMERIC_FAULTS))} apply to it (got "
                 f"{fault['kind']!r})"
             )
+        if (
+            fault["kind"] == FAULT_UNAVAILABLE_WHEN_OFF
+            and fault["sensor"] not in SWITCHED_OFF_CHANNELS
+        ):
+            raise ProfileError(
+                f"{here}.kind: {fault['kind']} is for things with a power switch: "
+                f"{', '.join(sorted(SWITCHED_OFF_CHANNELS))} (got {fault['sensor']!r})"
+            )
         index = _whole(fault.get("index", 1), f"{here}.index", minimum=1)
         if index > sensors[fault["sensor"]]:
             raise ProfileError(
@@ -409,7 +420,7 @@ def _person(
         # Either a day of their own (``routine``), or one of the built-in roles.
         allowed |= {"routine", "role", "bedroom"}
     if kind == "resident":
-        allowed |= {"sleep", "does_laundry"}
+        allowed |= {"sleep", "does_laundry", "phone_unavailable_when_away"}
         required |= {"bedroom"}
     _keys(spec, where, allowed, required)
     if kind != "pet" and ("routine" in spec) == ("role" in spec):
@@ -462,13 +473,23 @@ def _person(
     sleep = spec.get("sleep", "none")
     if sleep not in _SLEEP:
         raise ProfileError(f"{where}.sleep: one of {', '.join(_SLEEP)}")
+    phone = _bool(spec.get("phone", kind == "resident"), f"{where}.phone")
+    drops_off = _bool(
+        spec.get("phone_unavailable_when_away", False),
+        f"{where}.phone_unavailable_when_away",
+    )
+    if drops_off and not phone:
+        raise ProfileError(
+            f"{where}.phone_unavailable_when_away: they carry no phone (phone: true)"
+        )
     return Person(
         slug,
         str(spec["name"]),
         age,
         role,
         bedroom,
-        phone=_bool(spec.get("phone", kind == "resident"), f"{where}.phone"),
+        phone=phone,
+        phone_unavailable_when_away=drops_off,
         sleep_sensor=_SLEEP[sleep],
         does_laundry=_bool(spec.get("does_laundry", False), f"{where}.does_laundry"),
         plan=routine,

@@ -179,6 +179,7 @@ What each does is in [The simulated house](house-model.md#what-the-sensors-do).
 | `role` | residents, visitors | | One of the harness's built-in day plans instead of a routine. Give one or the other. |
 | `sleep` | residents | `none` | Their sleep sensor: `binary` (a bed sensor or watch), `confidence` (a phone sleep app's 0-100) or `none`. |
 | `phone` | residents, visitors | residents `true` | Whether they carry a phone the household's trackers see. |
+| `phone_unavailable_when_away` | residents | `false` | Their phone's tracker and room sensor are `unavailable` while it is away. |
 | `does_laundry` | residents | `false` | Who runs the washer and dryer. |
 | `age` | all | `40`, pets `5` | |
 | `weights` | all | the role's | How likely they are to be in each room when at home. One set, or one each for `morning`, `day`, `evening` and `late`. Rooms may be `elsewhere`. |

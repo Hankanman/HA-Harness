@@ -117,6 +117,11 @@ class Resident(Protocol):
         """Whether they carry a phone that reports home and away."""
 
     @property
+    def phone_unavailable_when_away(self) -> bool:
+        """Whether that phone's entities are unavailable while it is away."""
+        raise NotImplementedError
+
+    @property
     def sleep_sensor(self) -> str | None:
         """``SLEEP_BINARY``, ``SLEEP_CONFIDENCE`` or ``None``."""
 

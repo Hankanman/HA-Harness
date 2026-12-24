@@ -30,7 +30,14 @@ from .mock_config import (
     room_knob,
     sleep_knob,
 )
-from .profiles import CHANNELS, FAULT_DROPOUTS, FAULT_OFFLINE, MODEL_BUTTON, Profile
+from .profiles import (
+    CHANNELS,
+    FAULT_DROPOUTS,
+    FAULT_OFFLINE,
+    FAULT_UNAVAILABLE_WHEN_OFF,
+    MODEL_BUTTON,
+    Profile,
+)
 from .scenario import UNAVAILABLE, UNKNOWN, Event, RoomScript, Scenario, clock_text
 from .score import TRUTH_FILE, AreaScore, TruthLog
 from .timeline import SLEEP_CONFIDENCE
@@ -225,6 +232,12 @@ class _Sensors:
                 self._overridden.discard(event.entity)
             if CHANNELS[event.channel].model == MODEL_BUTTON:
                 return  # its state is when it was last pressed
+            fault = room.area.fault(event.channel, event.index)
+            if (
+                fault == FAULT_UNAVAILABLE_WHEN_OFF
+                and wanted == CHANNELS[event.channel].idle_state
+            ):
+                wanted = UNAVAILABLE
         found = self._read(event.entity)["state"]
         if wanted is not None and not _same(found, wanted):
             raise PlayError(f"{event.entity} shows {found!r}, not {wanted!r}")

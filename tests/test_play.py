@@ -195,6 +195,32 @@ class TestPlaying:
         with pytest.raises(play.PlayError, match="shows 'off', not 'on'"):
             play.play(house, script, sleep=clock.sleep, clock=clock)  # type: ignore[arg-type]
 
+    def test_a_thing_that_drops_off_when_off_shows_that(self, tmp_path) -> None:
+        house = HOUSE.replace(
+            "{sensor: motion, index: 2, kind: dropouts}",
+            "{sensor: media, kind: unavailable_when_off}",
+        )
+        (tmp_path / "tiny.yaml").write_text(house)
+        path = tmp_path / "it.yaml"
+        path.write_text(
+            "profile: tiny.yaml\nduration: 10m\nrooms:\n  lounge:\n    events:\n"
+            "      - {at: 1s, sensor: media_1, state: playing, for: 5s}\n"
+        )
+        script = scenario.load(path)
+        clock = Clock()
+        house = House(script.profile, clock)
+        real = house.set_state
+
+        def set_state(knob: str, state: str) -> None:
+            real(knob, state)
+            house.found["media_player.lounge_media_1"] = (
+                "unavailable" if state == "off" else state
+            )
+
+        house.set_state = set_state  # type: ignore[method-assign]
+        play.play(house, script, log=lambda _: None, sleep=clock.sleep, clock=clock)  # type: ignore[arg-type]
+        assert house.found["media_player.lounge_media_1"] == "unavailable"
+
 
 class TestSettling:
     def _settle(self, script, clear_after: float | None, left_on: str | None = None):

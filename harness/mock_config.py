@@ -33,6 +33,7 @@ import yaml
 from .profiles import (
     CHANNELS,
     FAULT_OFFLINE,
+    FAULT_UNAVAILABLE_WHEN_OFF,
     FAULTS_WITH_ONLINE,
     AreaSpec,
     ChannelSpec,
@@ -391,6 +392,8 @@ def device_spec(profile: Profile) -> dict[str, Any]:
                     entity["unit"] = spec.unit
                 if spec.numeric is not None:
                     entity["decimals"] = spec.numeric.decimals
+                if area.fault(channel, index) == FAULT_UNAVAILABLE_WHEN_OFF:
+                    entity["unavailable_at"] = spec.idle_state
                 if area.fault(channel, index) in FAULTS_WITH_ONLINE:
                     entity["online"] = (
                         f"input_boolean.{online_knob(area, channel, index)}"
@@ -419,6 +422,10 @@ def _template_entities(profile: Profile) -> list[dict[str, Any]]:
             "name": f"{person.name} Area",
             "unique_id": f"person_{person.slug}_area",
             "state": f"{{{{ states('{room_knob(person)}') }}}}",
+            # The room goes first as they leave, a little before the phone does.
+            **_while_home(
+                person, f" and not is_state('{room_knob(person)}', '{ROOM_AWAY}')"
+            ),
         }
         for person in profile.household.people
         if person.phone
@@ -451,6 +458,13 @@ def _template_entities(profile: Profile) -> list[dict[str, Any]]:
     return blocks
 
 
+def _while_home(person: Person, also: str = "") -> dict[str, str]:
+    """When a phone's entities are available, for one that drops off when away."""
+    if not person.phone_unavailable_when_away:
+        return {}
+    return {"availability": f"{{{{ is_state('{phone_knob(person)}', 'on'){also} }}}}"}
+
+
 def _phone_trackers(profile: Profile) -> list[dict[str, Any]]:
     """A template device tracker per phone, in the home zone while its helper is on."""
     assert profile.household is not None
@@ -462,6 +476,7 @@ def _phone_trackers(profile: Profile) -> list[dict[str, Any]]:
                 f"{{{{ ['zone.home'] if is_state('{phone_knob(person)}', 'on') "
                 "else [] }}"
             ),
+            **_while_home(person),
         }
         for person in profile.household.people
         if person.phone
