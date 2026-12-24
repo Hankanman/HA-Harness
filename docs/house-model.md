@@ -160,6 +160,24 @@ PIRs), the bathroom (where a shower screen blinds a PIR), the parents'
 bedroom and, slow, the study. The children's rooms have PIRs only. The
 living room's first PIR and its mmWave are one device, a multisensor.
 
+### Shared sensors
+
+One sensor can belong to two rooms: a PIR at an open doorway, or one that looks
+across a kitchen-diner.
+
+```yaml
+kitchen:
+  sensors: {motion: 1}
+dining_room:
+  sensors: {}
+  shares: [kitchen.motion_1]
+```
+
+There is still one sensor. It sees what happens in its own room, the kitchen, and an
+integration set up for the dining room is given it as well, as if you had picked the
+same entity twice. Truth and scoring don't change: each room is occupied when someone
+is in it. While only the dining room is in use, the sensor stays off.
+
 ### Hold times
 
 A PIR stays on for 45 seconds after each detection, and an mmWave for 30 seconds

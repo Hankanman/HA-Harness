@@ -59,6 +59,7 @@ from .rooms import (
     day_routine,
     entity_id,
     in_bed_awake,
+    shared_entities,
     with_area,
 )
 
@@ -114,5 +115,6 @@ __all__ = [
     "day_routine",
     "entity_id",
     "in_bed_awake",
+    "shared_entities",
     "with_area",
 ]

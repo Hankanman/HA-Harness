@@ -30,7 +30,7 @@ import re
 from typing import Any
 
 from .. import mock_config, storage
-from ..profiles import AreaSpec, Profile, area_entities
+from ..profiles import AreaSpec, Profile, area_entities, shared_entities
 from ..timeline import VACATION_SENSOR
 from . import BuildContext, Configured, Plugin, PluginError
 
@@ -181,6 +181,8 @@ def area_config(area: AreaSpec, profile: Profile) -> dict[str, Any]:
                 f"{TITLE} has no config section for the {channel!r} sensors "
                 f"in {area.slug}; add one to harness.plugins.aod.SECTIONS"
             )
+        config.setdefault(SECTIONS[channel], []).extend(entities)
+    for channel, entities in shared_entities(profile, area).items():
         config.setdefault(SECTIONS[channel], []).extend(entities)
 
     if area.purpose in WASP_PURPOSES:

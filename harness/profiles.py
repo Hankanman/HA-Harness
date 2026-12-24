@@ -74,6 +74,7 @@ from .house import (
     area_entities,
     entity_id,
     in_bed_awake,
+    shared_entities,
     with_area,
 )
 from .house.bundled import PROFILES
@@ -137,6 +138,7 @@ __all__ = [
     "in_bed_awake",
     "register_directory",
     "resolve_profile",
+    "shared_entities",
     "with_area",
 ]
 

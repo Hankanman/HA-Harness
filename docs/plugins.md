@@ -168,7 +168,9 @@ What `configure`, `seed_history` and `after_create` are told:
 
 `harness.profiles.area_entities(area)` gives every mock entity id in an area by
 channel (`{"motion": ["binary_sensor.kitchen_motion_1", ...], ...}`), which is
-what most integrations are configured with. The household's people have
+what most integrations are configured with.
+`harness.profiles.shared_entities(profile, area)` gives, the same way, the sensors of
+other rooms that a house [shares](house-model.md#shared-sensors) with it. The household's people have
 `person.<id>` entities and sleep sensors: see `harness.mock_config.person_entity`
 and `sleep_entity`, and [The simulated house](house-model.md#the-households-devices)
 for the full list.

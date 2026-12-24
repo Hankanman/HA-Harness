@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from pathlib import Path
 import random
+import re
 import textwrap
 
 import pytest
@@ -556,3 +557,29 @@ def test_what_a_house_asks_of_an_integration_is_a_mapping() -> None:
     assert asked.integrations == {"thing": {"a": 1}}
     with pytest.raises(ProfileError, match="integrations.thing"):
         load_text(SMALL + "integrations: {thing: yes}\n")
+
+
+@pytest.mark.parametrize(
+    ("shares", "message"),
+    [
+        ("[hall.motion_1]", "no sensor 'hall.motion_1'"),
+        ("[bath.motion_2]", "no sensor 'bath.motion_2'"),
+        ("[bath.motion_0]", "no sensor 'bath.motion_0'"),
+        ("[bath.motion_1, bath.motion_01]", "no sensor 'bath.motion_01'"),
+        ("[bath.motion]", "no sensor 'bath.motion'"),
+        ("[motion_1]", "no sensor 'motion_1'"),
+        ("[den.motion_1]", "the room's own already"),
+        ("[bath.motion_1, bath.motion_1]", "given twice"),
+        ("bath.motion_1", "a list of sensors"),
+    ],
+)
+def test_a_share_that_makes_no_sense_is_refused(shares: str, message: str) -> None:
+    text = _small(
+        **{
+            "    sensors: {motion: 1}\n": "    sensors: {motion: 1}\n"
+            f"    shares: {shares}\n"
+            "  bath: {purpose: bathroom, sensors: {motion: 1}}\n"
+        }
+    )
+    with pytest.raises(ProfileError, match=re.escape(message)):
+        load_text(text)

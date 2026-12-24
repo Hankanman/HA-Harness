@@ -23,6 +23,7 @@ from harness import cli, instance as instance_module, plugins, sections, sources
 from harness.cli import running as cli_running
 from harness.house.loader import load_directory, load_text
 from harness.instance import build
+from harness.mock_config import device_spec
 from harness.plugins import PluginError, aod
 from harness.profiles import CHANNELS, PROFILES, ProfileError, get_profile
 
@@ -171,6 +172,26 @@ class TestBundledAod:
     ) -> None:
         with pytest.raises(PluginError, match=message):
             self._away(f"{{aod: {asked}}}")
+
+    def test_a_shared_sensor_is_in_both_rooms_and_built_once(self) -> None:
+        house = load_text(
+            "name: tiny\ndescription: Two rooms\nrooms:\n"
+            "  kitchen: {purpose: food_prep, sensors: {motion: 2}}\n"
+            "  diner: {purpose: eating, sensors: {mmwave: 1}, "
+            "shares: [kitchen.motion_2]}\n"
+            "people: [{id: a, name: A, bedroom: diner, role: home_worker}]\n"
+        )
+        kitchen, diner = (
+            sub["data"]["motion_sensors"]
+            for sub in aod.config_entry(house, version=CONF_VERSION, minor=0)[
+                "subentries"
+            ]
+        )
+        shared = "binary_sensor.kitchen_motion_2"
+        assert kitchen == ["binary_sensor.kitchen_motion_1", shared]
+        assert diner == ["binary_sensor.diner_mmwave_1", shared]
+        built = [entity["entity_id"] for entity in device_spec(house)["entities"]]
+        assert sorted(built) == sorted({*kitchen, *diner})
 
     def test_an_entry_version_it_cannot_write_is_refused(self, tmp_path) -> None:
         code = tmp_path / "code"
