@@ -52,6 +52,13 @@ def test_a_range_gives_each_its_own_and_the_same_every_time() -> None:
     assert holds == _area("{motion: {from: 5, to: 240}}").holds
 
 
+def test_the_same_sensor_in_another_room_draws_its_own() -> None:
+    text = HOUSE.replace("HOLD", "{motion: {from: 5, to: 240}}")
+    other = text.replace("  hall:", "  den:")
+    (hall,), (den,) = load_text(text).areas, load_text(other).areas
+    assert hall.holds["motion:1"] != den.holds["motion:1"]
+
+
 def test_only_the_sensor_it_names_changes() -> None:
     before, after = _sensors("{}"), _sensors("{motion_2: 200, mmwave: 300}")
     changed = {name for name in before if before[name].runs != after[name].runs}
@@ -86,8 +93,13 @@ def test_an_mmwave_clears_that_much_later() -> None:
         ("{motion_4: 10}", "hall.hold.motion_4: not one of the room's sensors"),
         ("{desk: 10}", "not one of the room's sensors"),
         ("{door: 10}", "only mmwave, mmwave_slow, mmwave_steady, motion have"),
-        ("{motion: 0}", "expected a number above 0"),
-        ("{motion: 10s}", "expected a number above 0"),
+        *(
+            (f"{{motion: {bad}}}", "seconds, from 1 to 86400")
+            for bad in ("0", "0.04", "10s", ".nan", ".inf", "1.0e+12", "true")
+        ),
+        ("{motion: {from: 1, to: .inf}}", "hold.motion.to: seconds, from 1"),
+        ("{motion: {from: 1, to: 2, step: 1}}", "step"),
+        ("{motion_0: 10}", "not one of the room's sensors"),
         ("{motion: {from: 9, to: 5}}", "from is more than to"),
         ("{motion: {from: 9}}", "to"),
         ("[motion]", "hall.hold"),

@@ -101,6 +101,8 @@ _FAULTS = frozenset(
 #: What can go wrong with a sensor that reads numbers: the other faults
 #: change when something switches on and off.
 _NUMERIC_FAULTS = frozenset({FAULT_DROPOUTS, FAULT_OFFLINE, FAULT_SILENT})
+#: Seconds a PIR or mmWave can be set to hold on for: a day.
+_LONGEST_HOLD = 86400
 #: Day plans the harness has built in, for the people who live there.
 _RESIDENT_ROLES = frozenset(
     {
@@ -374,6 +376,18 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
     )
 
 
+def _hold(value: Any, where: str) -> float:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not 1 <= value <= _LONGEST_HOLD
+    ):
+        raise ProfileError(
+            f"{where}: seconds, from 1 to {_LONGEST_HOLD} (got {value!r})"
+        )
+    return float(value)
+
+
 def _holds(
     value: Any, where: str, slug: str, sensors: Mapping[str, Any]
 ) -> dict[str, float]:
@@ -407,12 +421,12 @@ def _holds(
         low = high = 0.0
         if isinstance(value[key], Mapping):
             _keys(value[key], here, {"from", "to"}, {"from", "to"})
-            low = _number(value[key]["from"], f"{here}.from")
-            high = _number(value[key]["to"], f"{here}.to")
+            low = _hold(value[key]["from"], f"{here}.from")
+            high = _hold(value[key]["to"], f"{here}.to")
             if low > high:
                 raise ProfileError(f"{here}: from is more than to")
         else:
-            low = high = _number(value[key], here)
+            low = high = _hold(value[key], here)
         for index in indexes:
             draw = random.Random(f"hold:{slug}:{channel}:{index}")
             found[f"{channel}:{index}"] = round(draw.uniform(low, high), 1)
