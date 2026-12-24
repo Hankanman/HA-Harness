@@ -105,6 +105,26 @@ class PersonEvent:
 
 
 @dataclass(frozen=True, slots=True)
+class Restart:
+    """Home Assistant stopping and starting again.
+
+    Attributes:
+        at: When it is told to stop, in seconds from the start of the script.
+        until: When it is started again, or as soon as it has stopped if that
+            is later.
+    """
+
+    at: float
+    until: float
+
+    def text(self) -> str:
+        """What happens, in words."""
+        if self.until == self.at:
+            return "Home Assistant restarts"
+        return f"Home Assistant is down until {clock_text(self.until)}"
+
+
+@dataclass(frozen=True, slots=True)
 class Scenario:
     """A scenario file, read and checked.
 
@@ -118,6 +138,7 @@ class Scenario:
         rooms: What happens in each room it mentions.
         people: Who leaves home and comes back, in order. Everyone starts
             at home.
+        restarts: When Home Assistant stops and starts, in order.
     """
 
     name: str
@@ -128,6 +149,7 @@ class Scenario:
     duration: float
     rooms: tuple[RoomScript, ...]
     people: tuple[PersonEvent, ...] = ()
+    restarts: tuple[Restart, ...] = ()
 
 
 def _seconds(value: Any, where: str) -> float:
@@ -329,6 +351,54 @@ def _people(value: Any, profile: Profile, duration: float) -> tuple[PersonEvent,
     return tuple(sorted(events, key=lambda event: event.at))
 
 
+def _restarts(value: Any, duration: float) -> tuple[Restart, ...]:
+    """When Home Assistant is down, in order and apart."""
+    restarts: list[Restart] = []
+    for number, raw in enumerate(_list(value, "restarts")):
+        here = f"restarts[{number}]"
+        raw = _mapping(raw, here)
+        _keys(raw, here, {"at", "for"}, ("at",))
+        at = _seconds(raw["at"], f"{here}.at")
+        until = at + (_positive(raw["for"], f"{here}.for") if "for" in raw else 0)
+        if until >= duration:
+            raise ScenarioError(
+                f"{here}: Home Assistant has to be back before the script ends "
+                f"at {duration:g}s"
+            )
+        if restarts and at <= restarts[-1].until:
+            raise ScenarioError(f"{here}: starts before the one above it is over")
+        restarts.append(Restart(at, until))
+    return tuple(restarts)
+
+
+def _check_restarts(scenario: Scenario) -> None:
+    """Refuse what a stopped Home Assistant can't be made to come back to.
+
+    A sensor is made ``unavailable`` or ``unknown`` by writing over its state,
+    which doesn't outlive Home Assistant, and a button pressed while it is
+    down is never heard of.
+    """
+    for number, restart in enumerate(scenario.restarts):
+        here = f"restarts[{number}]"
+        for room in scenario.rooms:
+            shown: dict[str, str | None] = {}
+            for event in room.events:
+                if event.at > restart.until:
+                    break
+                if event.state == PRESS and event.at >= restart.at:
+                    raise ScenarioError(
+                        f"{here}: {event.entity} is pressed at {event.at:g}s, while "
+                        "Home Assistant is down"
+                    )
+                shown[event.entity] = event.state
+            for entity, state in shown.items():
+                if state in (UNAVAILABLE, UNKNOWN):
+                    raise ScenarioError(
+                        f"{here}: {entity} is {state} then, and wouldn't be once "
+                        "Home Assistant is back; change it before the restart"
+                    )
+
+
 def _house(reference: Any, folder: Path) -> tuple[Profile, str]:
     """The house, by name or by a file beside the scenario."""
     if not isinstance(reference, str):
@@ -347,7 +417,16 @@ def _scenario(data: Mapping[str, Any], path: Path) -> Scenario:
     _keys(
         data,
         "the file",
-        {"name", "profile", "learn", "settle", "duration", "rooms", "people"},
+        {
+            "name",
+            "profile",
+            "learn",
+            "settle",
+            "duration",
+            "rooms",
+            "people",
+            "restarts",
+        },
         ("profile", "duration", "rooms"),
     )
     profile, reference = _house(data["profile"], path.parent)
@@ -355,7 +434,7 @@ def _scenario(data: Mapping[str, Any], path: Path) -> Scenario:
     rooms = _mapping(data["rooms"], "rooms")
     if not rooms:
         raise ScenarioError("rooms: needs at least one")
-    return Scenario(
+    scenario = Scenario(
         name=str(data.get("name", path.stem)),
         profile=profile,
         reference=reference,
@@ -366,7 +445,10 @@ def _scenario(data: Mapping[str, Any], path: Path) -> Scenario:
             _room(str(slug), room, profile, duration) for slug, room in rooms.items()
         ),
         people=_people(data.get("people", {}), profile, duration),
+        restarts=_restarts(data.get("restarts", []), duration),
     )
+    _check_restarts(scenario)
+    return scenario
 
 
 def load(path: Path) -> Scenario:
@@ -402,6 +484,12 @@ def describe(scenario: Scenario) -> str:
         scenario.name,
         f"  {scenario.profile.name}: {learnt}{clock_text(scenario.duration)} in real time",
     ]
+    if scenario.restarts:
+        lines += ["", "Home Assistant"]
+        lines += [
+            f"  {clock_text(restart.at):>10}  {restart.text()}"
+            for restart in scenario.restarts
+        ]
     if scenario.people:
         lines += ["", "People"]
         lines += [

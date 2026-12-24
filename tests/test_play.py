@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import yaml
 
 from harness import cli, play, scenario, score
 from harness.client import ApiError
@@ -626,3 +627,111 @@ def test_someone_who_does_not_leave_stops_the_run(tmp_path: Path) -> None:
             sleep=clock.sleep,
             clock=clock,
         )
+
+
+class Machine:
+    """What stops and starts ``House``, taking its time over both."""
+
+    def __init__(self, house: House, *, forgets: bool = False) -> None:
+        self.house = house
+        self.forgets = forgets
+        self.log: list[tuple[str, float]] = []
+        self.started_with: dict[str, str] = {}
+
+    def stop(self) -> None:
+        self.log.append(("stop", self.house.clock() - 100))
+        self.house.clock.sleep(2)
+
+    def start(self, helpers: dict[str, str]) -> None:
+        self.log.append(("start", self.house.clock() - 100))
+        self.started_with = helpers
+        if not self.forgets:
+            self.house.found |= helpers
+        for knob, entity in self.house.mirrors.items():
+            self.house.found[entity] = self.house.found[knob]
+        self.house.clock.sleep(10)
+
+
+def _restart(script: scenario.Scenario, *, forgets: bool = False):
+    clock = Clock()
+    house = House(script.profile, clock)
+    machine = Machine(house, forgets=forgets)
+    lines: list[str] = []
+    played = play.play(
+        house,  # type: ignore[arg-type]
+        script,
+        power=play.Power(machine.stop, machine.start),
+        log=lines.append,
+        sleep=clock.sleep,
+        clock=clock,
+    )
+    return house, machine, played, lines
+
+
+MOTION = "input_boolean.mock_lounge_motion_1"
+
+
+def test_what_happens_while_it_is_down_is_there_when_it_is_back(load) -> None:
+    script = load(
+        "[{at: 1m, sensor: motion_1, state: on}, {at: 1m, sensor: media_1, "
+        "state: playing}, {at: 3m, sensor: media_1, state: paused}, "
+        "{at: 6m, sensor: motion_1, state: off}]",
+        top="restarts: [{at: 2m, for: 2m}]",
+    )
+    house, machine, played, lines = _restart(script)
+    assert machine.log == [("stop", 120), ("start", 240)]
+    # Still on from before, and paused meanwhile without being told so.
+    assert machine.started_with[MOTION] == "on"
+    assert machine.started_with["input_select.mock_lounge_media_1"] == "paused"
+    assert [at for at, knob, _ in house.calls] == [60, 60, 360]
+    assert len(played.stopped) == 1
+    assert played.latest == 0
+    assert any("paused (while it is down)" in line for line in lines)
+    assert any("0:04:10  Home Assistant is back" in line for line in lines)
+
+
+def test_what_is_due_before_it_is_back_lands_late(load) -> None:
+    script = load(
+        "[{at: 65s, sensor: motion_1, state: on}]", top="restarts: [{at: 1m}]"
+    )
+    house, machine, played, lines = _restart(script)
+    assert machine.log == [("stop", 60), ("start", 62)]
+    assert house.calls == [(72, MOTION, "on")]
+    assert played.latest == 7
+    assert any("(7.0s late)" in line for line in lines)
+
+
+def test_a_helper_that_comes_back_wrong_stops_the_run(load) -> None:
+    script = load(
+        "[{at: 90s, sensor: motion_1, state: on}]", top="restarts: [{at: 1m, for: 1m}]"
+    )
+    with pytest.raises(play.PlayError, match="0:01:00: .*motion_1 came back as 'off'"):
+        _restart(script, forgets=True)
+
+
+def test_a_restart_needs_something_to_restart(load) -> None:
+    with pytest.raises(play.PlayError, match="can't be done here"):
+        _play(load(top="restarts: [{at: 1m}]"))
+
+
+def test_helpers_start_as_they_were_and_the_file_is_put_back(tmp_path: Path) -> None:
+    path = tmp_path / "configuration.yaml"
+    original = (
+        "# a comment\ninput_boolean:\n  a: {name: A, initial: 'off'}\n  b: {name: B}\n"
+        "input_number:\n  n: {initial: 1}\n"
+    )
+    path.write_text(original)
+    helpers = {
+        "input_boolean.a": "on",
+        "input_boolean.b": "off",
+        "input_number.n": "7.5",
+        "input_select.elsewhere": "x",
+    }
+    instance: Any = SimpleNamespace(path=tmp_path)
+    with household.starting_with(instance, helpers):
+        config = yaml.safe_load(path.read_text())
+    assert config["input_boolean"]["a"]["initial"] == "on"
+    assert config["input_boolean"]["b"]["initial"] == "off"
+    assert config["input_number"]["n"]["initial"] == 7.5
+    assert "input_select" not in config
+    assert path.read_text() == original

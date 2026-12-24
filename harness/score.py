@@ -197,9 +197,14 @@ def read_truth(path: Path) -> Truth:
 
 
 def read_changes(
-    recorder: Path, entity_ids: Iterable[str]
+    recorder: Path, entity_ids: Iterable[str], *, stopped: Iterable[datetime] = ()
 ) -> dict[str, list[tuple[datetime, str]]]:
-    """Each entity's state changes from the recorder, oldest first."""
+    """Each entity's state changes from the recorder, oldest first.
+
+    Home Assistant doesn't record that it stopped, so an entity's last state
+    would seem to last until it was back. With the moments it had ``stopped``,
+    every entity is ``unavailable`` from then on instead.
+    """
     wanted = list(entity_ids)
     connection = sqlite3.connect(f"file:{recorder}?mode=ro", uri=True)
     try:
@@ -219,11 +224,15 @@ def read_changes(
         by_entity.setdefault(entity_id, []).append(
             (datetime.fromtimestamp(stamp, UTC), state)
         )
+    for changes in by_entity.values():
+        first = changes[0][0]
+        changes += [(at, "unavailable") for at in stopped if at > first]
+        changes.sort(key=lambda change: change[0])
     return by_entity
 
 
 def read_states(
-    recorder: Path, entity_ids: Iterable[str]
+    recorder: Path, entity_ids: Iterable[str], *, stopped: Iterable[datetime] = ()
 ) -> dict[str, tuple[list[Span], list[Span]]]:
     """Each entity's ``on`` and known (not unavailable) stretches from the recorder.
 
@@ -232,7 +241,9 @@ def read_states(
     """
     now = datetime.now(UTC)
     result: dict[str, tuple[list[Span], list[Span]]] = {}
-    for entity_id, changes in read_changes(recorder, entity_ids).items():
+    for entity_id, changes in read_changes(
+        recorder, entity_ids, stopped=stopped
+    ).items():
         on: list[Span] = []
         known: list[Span] = []
         for (at, state), following in zip(
@@ -543,6 +554,7 @@ def score_instance(
     last_hours: float | None = None,
     min_visit_seconds: float = 0.0,
     missing: list[str] | None = None,
+    stopped: Sequence[datetime] = (),
 ) -> list[AreaScore]:
     """Grade every area of an instance.
 
@@ -557,6 +569,8 @@ def score_instance(
         missing: When given, an area whose entity has no history in the
             recorder (a mistyped ``--entity``) is left out and its entity
             id added here; otherwise it would score as all zeros.
+        stopped: When Home Assistant had stopped, if it did. The time until
+            it says something again isn't scored.
 
     Raises:
         FileNotFoundError: If it has no truth file or no recorder.
@@ -567,7 +581,9 @@ def score_instance(
     recorder = config_dir / "home-assistant_v2.db"
     if not recorder.is_file():
         raise FileNotFoundError(recorder)
-    states = read_states(recorder, [entity_for(slug) for slug, _ in areas])
+    states = read_states(
+        recorder, [entity_for(slug) for slug, _ in areas], stopped=stopped
+    )
     scores: list[AreaScore] = []
     for slug, name in areas:
         if missing is not None and entity_for(slug) not in states:

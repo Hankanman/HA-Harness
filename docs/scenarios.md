@@ -51,11 +51,31 @@ Living Room (living_room)
 | `duration` | required | How long the script runs, in real time. |
 | `rooms` | required | What happens, by room. A room that isn't mentioned stays still, with nobody in it. |
 | `people` | nobody moves | Who leaves home and comes back, and when. |
+| `restarts` | none | When Home Assistant restarts, or is down for a while. |
 | `learn` | `0` | Days lived first, on a fast clock, for the integration to learn from. |
 | `settle` | `30m` | How long to wait, at most, for the rooms to clear before the script starts. |
 
 Times are lengths from the start of the script, with their unit: `3s`, `5m`,
 `1h30m`, `0.5s`.
+
+### Restarts
+
+```yaml
+restarts:
+  - {at: 10m}            # stops, and starts again at once
+  - {at: 20m, for: 5m}   # stops, and stays down for five minutes
+```
+
+The rest of the script goes on while Home Assistant is down, unseen: a sensor that
+goes off meanwhile is off when it comes back, and everything else is as it was. Home
+Assistant takes a while to start, so leave half a minute or so before anything whose
+exact moment matters. An event that falls due before it is back lands late, with a
+warning.
+
+- The time it is down isn't scored, as the integration has no answer to give. The
+  timeline shows it as `unavailable`.
+- A sensor can't be `unavailable` or `unknown` across a restart, and a button can't be
+  pressed during one. Both are refused.
 
 ### A room
 

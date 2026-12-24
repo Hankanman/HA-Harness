@@ -380,3 +380,25 @@ class TestEntityTemplate:
     def test_a_template_needs_the_area(self) -> None:
         with pytest.raises(ValueError, match=r"\{area\}"):
             score.entity_template("binary_sensor.occupied")
+
+
+def test_time_after_home_assistant_stopped_is_not_scored(tmp_path) -> None:
+    """The last state before a stop would otherwise last until it was back."""
+    entity = "binary_sensor.kitchen_occupied"
+    log = score.TruthLog(tmp_path / score.TRUTH_FILE, reset=True)
+    log.window(_at(0), _at(60))
+    _recorder(
+        tmp_path / "home-assistant_v2.db",
+        [
+            (entity, "on", _at(0)),
+            (entity, "unavailable", _at(40)),
+            (entity, "off", _at(41)),
+        ],
+    )
+    entity_for = score.entity_template("binary_sensor.{area}_occupied")
+    areas = [("kitchen", "Kitchen")]
+    [before] = score.score_instance(tmp_path, areas, entity_for)
+    [after] = score.score_instance(tmp_path, areas, entity_for, stopped=[_at(20)])
+    assert before.false_minutes == pytest.approx(40)
+    assert after.false_minutes == pytest.approx(20)
+    assert after.hours == pytest.approx((60 - 21) / 60)

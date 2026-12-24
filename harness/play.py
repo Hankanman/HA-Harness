@@ -46,6 +46,7 @@ from .scenario import (
     UNKNOWN,
     Event,
     PersonEvent,
+    Restart,
     RoomScript,
     Scenario,
     clock_text,
@@ -73,11 +74,26 @@ class Played:
         start: The moment its times count from.
         end: When it ended.
         latest: Seconds the most delayed event landed after its time.
+        stopped: When Home Assistant had stopped, each time it did.
     """
 
     start: datetime
     end: datetime
     latest: float
+    stopped: tuple[datetime, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Power:
+    """How to stop Home Assistant and start it again.
+
+    Attributes:
+        stop: Stop it, and wait until it has.
+        start: Start it with these helper states, and wait until it is ready.
+    """
+
+    stop: Callable[[], None]
+    start: Callable[[dict[str, str]], None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,6 +233,12 @@ class _Sensors:
             raise PlayError(f"{entity} doesn't exist in the instance")
         return state
 
+    def knob_move(self, room: RoomScript, event: Event) -> dict[str, str]:
+        """The helper an event moves, for one that happens while nobody looks."""
+        knob = knob_entity(room.area, event.channel, event.index)
+        state = event.state or self._before.get(knob)
+        return {} if state is None else {knob: state}
+
     def apply(self, room: RoomScript, event: Event) -> None:
         """Make one event happen, and check that it did."""
         knob = knob_entity(room.area, event.channel, event.index)
@@ -254,8 +276,8 @@ class _Sensors:
             raise PlayError(f"{event.entity} shows {found!r}, not {wanted!r}")
 
 
-def _move_person(client: Client, event: PersonEvent) -> None:
-    """Take someone out of the house, or back in, their phone with them."""
+def _person_moves(event: PersonEvent) -> dict[str, str]:
+    """The helpers someone leaving or coming back moves, in order."""
     person, home = event.person, event.home
     moves = [(person_knob(person), "on" if home else "off")]
     if person.phone:
@@ -264,7 +286,13 @@ def _move_person(client: Client, event: PersonEvent) -> None:
             (room_knob(person), ROOM_UNKNOWN if home else ROOM_AWAY),
         ]
     # As the live simulation has it, the phone goes first as they leave.
-    for knob, state in moves if home else reversed(moves):
+    return dict(moves if home else reversed(moves))
+
+
+def _move_person(client: Client, event: PersonEvent) -> None:
+    """Take someone out of the house, or back in, their phone with them."""
+    person, home = event.person, event.home
+    for knob, state in _person_moves(event).items():
         _ = client.set_state(knob, state)
     sensor = person_sensor(person)
     found = (client.state(sensor) or {}).get("state")
@@ -272,10 +300,72 @@ def _move_person(client: Client, event: PersonEvent) -> None:
         raise PlayError(f"{sensor} shows {found!r}, though {event.text()}")
 
 
+@dataclass(frozen=True, slots=True)
+class _Moment:
+    """Something the script has happen.
+
+    Attributes:
+        at: When, in seconds from the start.
+        text: What, in words.
+        happen: Makes it happen.
+        moves: The helpers it moves, to have it happen while Home Assistant
+            is down.
+        restart: The restart it is, if it is one.
+    """
+
+    at: float
+    text: str
+    happen: Callable[[], None] = lambda: None
+    moves: Callable[[], dict[str, str]] = dict
+    restart: Restart | None = None
+
+
+def _moments(client: Client, scenario: Scenario) -> list[_Moment]:
+    """Everything in the script, in order. A restart comes first at its moment."""
+    sensors = _Sensors(client, scenario)
+    moments = [
+        _Moment(restart.at, restart.text(), restart=restart)
+        for restart in scenario.restarts
+    ]
+    moments += [
+        _Moment(
+            event.at,
+            event.text(),
+            partial(_move_person, client, event),
+            partial(_person_moves, event),
+        )
+        for event in scenario.people
+    ]
+    moments += [
+        _Moment(
+            event.at,
+            f"{event.entity} -> {event.state or 'as it was before'}",
+            partial(sensors.apply, room, event),
+            partial(sensors.knob_move, room, event),
+        )
+        for room in scenario.rooms
+        for event in room.events
+    ]
+    return sorted(moments, key=lambda moment: moment.at)
+
+
+def _helper_states(client: Client) -> dict[str, str]:
+    """What every helper is set to. A button's state is only its last press."""
+    return {
+        state["entity_id"]: state["state"]
+        for state in client.states()
+        if state["entity_id"].startswith(
+            ("input_boolean.", "input_number.", "input_select.")
+        )
+        and state["state"] not in (UNAVAILABLE, UNKNOWN)
+    }
+
+
 def play(
     client: Client,
     scenario: Scenario,
     *,
+    power: Power | None = None,
     log: Callable[[str], None] = print,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
@@ -285,21 +375,9 @@ def play(
     Raises:
         PlayError: If an event didn't happen, saying which.
     """
-    sensors = _Sensors(client, scenario)
-    moments: list[tuple[float, str, Callable[[], None]]] = [
-        (event.at, event.text(), partial(_move_person, client, event))
-        for event in scenario.people
-    ]
-    moments += [
-        (
-            event.at,
-            f"{event.entity} -> {event.state or 'as it was before'}",
-            partial(sensors.apply, room, event),
-        )
-        for room in scenario.rooms
-        for event in room.events
-    ]
-    moments.sort(key=lambda moment: moment[0])
+    if scenario.restarts and power is None:
+        raise PlayError("the script restarts Home Assistant, which can't be done here")
+    moments = _moments(client, scenario)
     start, began = datetime.now(UTC), clock()
 
     def wait_until(at: float) -> None:
@@ -307,20 +385,53 @@ def play(
             sleep(left)
 
     latest = 0.0
-    for at, text, happen in moments:
-        wait_until(at)
+    stopped: list[datetime] = []
+
+    def restart(until: float, meanwhile: list[_Moment]) -> None:
+        """Stop, let what happens in the meantime happen unseen, and start."""
+        assert power is not None
+        helpers = _helper_states(client)
+        power.stop()
+        stopped.append(datetime.now(UTC))
+        for moment in meanwhile:
+            helpers |= moment.moves()
+            log(f"  {clock_text(moment.at):>10}  {moment.text} (while it is down)")
+        wait_until(until)
+        power.start(helpers)
+        found = _helper_states(client)
+        for helper, state in helpers.items():
+            if not _same(found.get(helper), state):
+                raise PlayError(
+                    f"{helper} came back as {found.get(helper)!r}, not {state!r}"
+                )
+        log(f"  {clock_text(clock() - began):>10}  Home Assistant is back")
+
+    while moments:
+        moment = moments.pop(0)
+        wait_until(moment.at)
+        late = clock() - began - moment.at
         try:
-            happen()
+            if moment.restart is None:
+                moment.happen()
+                late = clock() - began - moment.at
         except (ApiError, PlayError) as err:
-            raise PlayError(f"at {clock_text(at)}: {err}") from err
-        late = clock() - began - at
+            raise PlayError(f"at {clock_text(moment.at)}: {err}") from err
         latest = max(latest, late)
         log(
-            f"  {clock_text(at):>10}  {text}"
+            f"  {clock_text(moment.at):>10}  {moment.text}"
             + (f" ({late:.1f}s late)" if late >= 1 else "")
         )
+        if moment.restart is not None:
+            until = moment.restart.until
+            unseen = [other for other in moments if other.at <= until]
+            del moments[: len(unseen)]
+            try:
+                restart(until, unseen)
+            except RuntimeError as err:
+                raise PlayError(f"at {clock_text(moment.at)}: {err}") from err
     wait_until(scenario.duration)
-    return Played(start, start + timedelta(seconds=scenario.duration), latest)
+    end = start + timedelta(seconds=scenario.duration)
+    return Played(start, end, latest, tuple(stopped))
 
 
 def write_truth(config_dir: Path, scenario: Scenario, played: Played) -> None:
@@ -371,13 +482,20 @@ def results(
     rooms = [(room.area.slug, room.area.name) for room in scenario.rooms]
     missing: list[str] = []
     scores = score.score_instance(
-        config_dir, rooms, entity_for, since=played.start, missing=missing
+        config_dir,
+        rooms,
+        entity_for,
+        since=played.start,
+        missing=missing,
+        stopped=played.stopped,
     )
     if missing:
         raise PlayError(f"nothing was recorded for {', '.join(missing)}")
     wanted = [entity_for(slug) for slug, _ in rooms]
     wanted += [room.peak for room in scenario.rooms if room.peak]
-    recorded = score.read_changes(config_dir / "home-assistant_v2.db", wanted)
+    recorded = score.read_changes(
+        config_dir / "home-assistant_v2.db", wanted, stopped=played.stopped
+    )
     found: list[RoomResult] = []
     for room, grade in zip(scenario.rooms, scores, strict=True):
         entity = entity_for(room.area.slug)
