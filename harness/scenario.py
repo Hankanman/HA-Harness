@@ -32,6 +32,7 @@ from .house.loader import (
 )
 from .house.rooms import AreaSpec, Profile, entity_id
 from .profiles import CHANNELS, PROFILES, ProfileError
+from .timeline import Resident as Person
 
 UNAVAILABLE = "unavailable"
 UNKNOWN = "unknown"
@@ -85,6 +86,25 @@ class RoomScript:
 
 
 @dataclass(frozen=True, slots=True)
+class PersonEvent:
+    """One person leaving home or coming back.
+
+    Attributes:
+        at: Seconds from the start of the script.
+        person: Who.
+        home: Whether they are home from then on.
+    """
+
+    at: float
+    person: Person
+    home: bool
+
+    def text(self) -> str:
+        """What happens, in words."""
+        return f"{self.person.name} {'comes home' if self.home else 'leaves home'}"
+
+
+@dataclass(frozen=True, slots=True)
 class Scenario:
     """A scenario file, read and checked.
 
@@ -96,6 +116,8 @@ class Scenario:
         settle: Seconds to wait at most for the rooms to clear first.
         duration: How long the script runs, in seconds.
         rooms: What happens in each room it mentions.
+        people: Who leaves home and comes back, in order. Everyone starts
+            at home.
     """
 
     name: str
@@ -105,6 +127,7 @@ class Scenario:
     settle: float
     duration: float
     rooms: tuple[RoomScript, ...]
+    people: tuple[PersonEvent, ...] = ()
 
 
 def _seconds(value: Any, where: str) -> float:
@@ -270,6 +293,42 @@ def _room(slug: str, value: Any, profile: Profile, duration: float) -> RoomScrip
     )
 
 
+def _people(value: Any, profile: Profile, duration: float) -> tuple[PersonEvent, ...]:
+    """Everyone's comings and goings, in one order."""
+    living = profile.household.people if profile.household else ()
+    known = {person.slug: person for person in living}
+    events: list[PersonEvent] = []
+    for slug, moves in _mapping(value, "people").items():
+        where = f"people.{slug}"
+        if slug not in known:
+            raise ScenarioError(
+                f"{where}: nobody of that name lives in {profile.name} "
+                f"({', '.join(known) or 'it has no household'})"
+            )
+        home, since = True, -1.0
+        for number, raw in enumerate(_list(moves, where)):
+            here = f"{where}[{number}]"
+            raw = _mapping(raw, here)
+            _keys(raw, here, {"at", "state"}, ("at", "state"))
+            at = _seconds(raw["at"], f"{here}.at")
+            if raw["state"] not in ("home", "away"):
+                raise ScenarioError(
+                    f"{here}.state: home or away (got {raw['state']!r})"
+                )
+            if at <= since:
+                raise ScenarioError(f"{here}.at: put each person's moves in order")
+            if at >= duration:
+                raise ScenarioError(f"{here}.at: the script ends at {duration:g}s")
+            if (raw["state"] == "home") == home:
+                raise ScenarioError(
+                    f"{here}.state: {slug} is already {raw['state']} (everyone "
+                    "starts at home)"
+                )
+            home, since = not home, at
+            events.append(PersonEvent(at, known[slug], home))
+    return tuple(sorted(events, key=lambda event: event.at))
+
+
 def _house(reference: Any, folder: Path) -> tuple[Profile, str]:
     """The house, by name or by a file beside the scenario."""
     if not isinstance(reference, str):
@@ -288,7 +347,7 @@ def _scenario(data: Mapping[str, Any], path: Path) -> Scenario:
     _keys(
         data,
         "the file",
-        {"name", "profile", "learn", "settle", "duration", "rooms"},
+        {"name", "profile", "learn", "settle", "duration", "rooms", "people"},
         ("profile", "duration", "rooms"),
     )
     profile, reference = _house(data["profile"], path.parent)
@@ -306,6 +365,7 @@ def _scenario(data: Mapping[str, Any], path: Path) -> Scenario:
         rooms=tuple(
             _room(str(slug), room, profile, duration) for slug, room in rooms.items()
         ),
+        people=_people(data.get("people", {}), profile, duration),
     )
 
 
@@ -342,6 +402,11 @@ def describe(scenario: Scenario) -> str:
         scenario.name,
         f"  {scenario.profile.name}: {learnt}{clock_text(scenario.duration)} in real time",
     ]
+    if scenario.people:
+        lines += ["", "People"]
+        lines += [
+            f"  {clock_text(event.at):>10}  {event.text()}" for event in scenario.people
+        ]
     for room in scenario.rooms:
         lines += ["", f"{room.area.name} ({room.area.slug})"]
         moments = [(start, "* someone is there") for start, _ in room.occupied]

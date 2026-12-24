@@ -50,6 +50,7 @@ Living Room (living_room)
 | `profile` | required | The house: a profile's name, or a profile file's path from this file's folder. |
 | `duration` | required | How long the script runs, in real time. |
 | `rooms` | required | What happens, by room. A room that isn't mentioned stays still, with nobody in it. |
+| `people` | nobody moves | Who leaves home and comes back, and when. |
 | `learn` | `0` | Days lived first, on a fast clock, for the integration to learn from. |
 | `settle` | `30m` | How long to wait, at most, for the rooms to clear before the script starts. |
 
@@ -74,8 +75,21 @@ Times are lengths from the start of the script, with their unit: `3s`, `5m`,
 | `for` | Put it back after this long, to what it was before. Without it, it stays. |
 
 Every sensor starts idle, except those that read numbers, which start at an empty
-room's usual reading. Everyone who lives there is at home and awake throughout,
-with their phone in no known room.
+room's usual reading. Everyone who lives there starts at home, and is awake
+throughout, with their phone in no known room.
+
+### People
+
+```yaml
+people:
+  alex:
+    - {at: 5m,  state: away}
+    - {at: 30m, state: home}
+```
+
+`state` is `home` or `away`, for anyone in the house's household. Their home sensor
+and phone follow at once. This says nothing about any room: use a room's `occupied`
+for that.
 
 The file is checked as it is read. A room or sensor the house doesn't have, a
 state the sensor can't take, events out of order or past the end, and a key given

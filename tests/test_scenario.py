@@ -8,7 +8,7 @@ import re
 import pytest
 
 from harness import cli, scenario
-from harness.profiles import ProfileError
+from harness.profiles import PROFILES, ProfileError
 
 DOCS = Path(__file__).resolve().parent.parent / "docs" / "scenarios.md"
 
@@ -180,3 +180,53 @@ class TestCommand:
     def test_a_bad_file_is_one_line_and_status_2(self, tmp_path, capsys) -> None:
         assert cli.main(["scenario", str(tmp_path / "missing.yaml")]) == 2
         assert "missing.yaml" in capsys.readouterr().err
+
+
+def _people(tmp_path: Path, people: str) -> scenario.Scenario:
+    path = tmp_path / "people.yaml"
+    path.write_text(
+        "profile: couple\nduration: 10m\nrooms: {living_kitchen: {}}\n"
+        f"people: {people}\n"
+    )
+    return scenario.load(path)
+
+
+def test_people_come_and_go_in_one_order(tmp_path: Path) -> None:
+    first, second = (p.slug for p in PROFILES["couple"].household.people[:2])
+    script = _people(
+        tmp_path,
+        f"{{{first}: [{{at: 1m, state: away}}, {{at: 5m, state: home}}], "
+        f"{second}: [{{at: 2m, state: away}}]}}",
+    )
+    assert [(e.at, e.person.slug, e.home) for e in script.people] == [
+        (60, first, False),
+        (120, second, False),
+        (300, first, True),
+    ]
+    assert "0:01:00  " in scenario.describe(script)
+    assert "leaves home" in scenario.describe(script)
+
+
+@pytest.mark.parametrize(
+    ("moves", "message"),
+    [
+        ("[{at: 1m, state: home}]", "already home"),
+        ("[{at: 1m, state: away}, {at: 2m, state: away}]", "already away"),
+        ("[{at: 1m, state: away}, {at: 1m, state: home}]", "in order"),
+        ("[{at: 10m, state: away}]", "the script ends"),
+        ("[{at: 1m, state: on}]", "home or away"),
+        ("[{at: 1m, state: away, for: 1m}]", "for"),
+        ("{at: 1m}", "expected a list"),
+    ],
+)
+def test_moves_nobody_could_make_are_refused(
+    tmp_path: Path, moves: str, message: str
+) -> None:
+    slug = PROFILES["couple"].household.people[0].slug
+    with pytest.raises(scenario.ScenarioError, match=message):
+        _people(tmp_path, f"{{{slug}: {moves}}}")
+
+
+def test_a_stranger_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(scenario.ScenarioError, match="nobody of that name"):
+        _people(tmp_path, "{stranger: [{at: 1m, state: away}]}")

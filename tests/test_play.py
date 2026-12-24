@@ -558,3 +558,71 @@ def test_the_truth_is_added_to_what_was_lived(load, tmp_path) -> None:
     assert truth.covered == [lived, (start, start + timedelta(minutes=10))]
     minute = timedelta(minutes=1)
     assert truth.occupied == {"Lounge": [(start + minute, start + 2 * minute)]}
+
+
+class PersonClient:
+    """Home Assistant with one person's helpers and home sensor."""
+
+    def __init__(self, *, stuck: bool = False) -> None:
+        self.moves: list[tuple[str, str]] = []
+        self.stuck = stuck
+
+    def set_state(self, knob: str, state: str) -> None:
+        self.moves.append((knob, state))
+
+    def state(self, entity: str) -> dict[str, str]:
+        assert entity == "binary_sensor.ann_home"
+        return {"state": "on" if self.stuck else dict(self.moves)[ANN_HOME]}
+
+
+ANN_HOME = "input_boolean.mock_person_ann_home"
+
+
+def _ann(tmp_path: Path) -> scenario.Scenario:
+    (tmp_path / "tiny.yaml").write_text(
+        HOUSE + "people:\n  - {id: ann, name: Ann, "
+        "role: home_worker, phone: true, bedroom: lounge}\n"
+    )
+    path = tmp_path / "it.yaml"
+    path.write_text(
+        "profile: tiny.yaml\nduration: 10m\nrooms: {lounge: {}}\n"
+        "people: {ann: [{at: 1m, state: away}, {at: 2m, state: home}]}\n"
+    )
+    return scenario.load(path)
+
+
+def test_a_phone_leaves_first_and_comes_back_last(tmp_path: Path) -> None:
+    clock, client, lines = Clock(), PersonClient(), []
+    play.play(
+        client,  # type: ignore[arg-type]
+        _ann(tmp_path),
+        log=lines.append,
+        sleep=clock.sleep,
+        clock=clock,
+    )
+    phone = "input_boolean.mock_person_ann_phone_home"
+    room = "input_select.mock_person_ann_area"
+    assert client.moves == [
+        (room, "Away"),
+        (phone, "off"),
+        (ANN_HOME, "off"),
+        (ANN_HOME, "on"),
+        (phone, "on"),
+        (room, "Unknown"),
+    ]
+    assert [line.split("  ")[-1] for line in lines] == [
+        "Ann leaves home",
+        "Ann comes home",
+    ]
+
+
+def test_someone_who_does_not_leave_stops_the_run(tmp_path: Path) -> None:
+    clock = Clock()
+    with pytest.raises(play.PlayError, match="0:01:00: binary_sensor.ann_home shows"):
+        play.play(
+            PersonClient(stuck=True),  # type: ignore[arg-type]
+            _ann(tmp_path),
+            log=lambda _line: None,
+            sleep=clock.sleep,
+            clock=clock,
+        )
