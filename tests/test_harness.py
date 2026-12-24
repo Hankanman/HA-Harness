@@ -46,7 +46,13 @@ from harness import (
     storage,
 )
 from harness.client import ApiError
-from harness.plugins import devices, household as household_plugin
+from harness.instance import build as instance_build
+from harness.plugins import (
+    LocalIntegration,
+    PluginError,
+    devices,
+    household as household_plugin,
+)
 from harness.profiles import (
     CHANNELS,
     FAULT_SILENT,
@@ -1484,6 +1490,51 @@ class TestCommandLineRobustness:
         assert "destroy" in err
         assert harness_cli.main(["destroy", "--dir", str(path)]) == 0
         assert not path.exists()
+
+    @pytest.mark.parametrize(
+        ("refuses", "error"),
+        [
+            ("configure", instance_module.InstanceError),
+            ("write_configuration", PluginError),
+            ("seed_database", PluginError),
+            ("configure", KeyboardInterrupt),
+        ],
+    )
+    def test_a_refused_setting_leaves_nothing_behind(
+        self, tmp_path, monkeypatch, refuses: str, error: type[BaseException]
+    ) -> None:
+        """Else the corrected command stops at a directory that is there."""
+        code = tmp_path / "thing"
+        code.mkdir()
+        (code / "manifest.json").write_text('{"domain": "thing", "version": "1"}')
+        plugin = LocalIntegration(code)
+        path = tmp_path / "inst"
+
+        def build() -> instance_module.Instance:
+            return instance_module.Instance.create(
+                path,
+                profile_name="minimal",
+                integrations=[(plugin, sources.Source(sources.LOCAL, str(code)))],
+                days=1,
+                seed="s",
+                time_zone="UTC",
+                port=1,
+                backfill=refuses != "seed_database",
+            )
+
+        def refuse(*_args: object, **_kwargs: object) -> None:
+            raise error("no such sensor")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(instance_build, refuses, refuse)
+            with pytest.raises(error, match="no such sensor"):
+                build()
+        assert not path.exists()
+        # Only unlinked: the code itself is someone's checkout.
+        assert (code / "manifest.json").is_file()
+        monkeypatch.setattr(backfill, "run", lambda *_a, **_k: None)
+        monkeypatch.setattr(instance_build, "seed_database", lambda *_a: {})
+        assert build().path == path
 
     def test_an_unfinished_build_is_replaced_by_new_force(self, tmp_path) -> None:
         path = tmp_path / "half"
