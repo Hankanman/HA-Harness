@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 import json
 from pathlib import Path
@@ -545,6 +546,31 @@ class TestSideBySide:
         assert a.warnings == []
         assert "still not clear" in b.warnings[0]
 
+    def test_a_restart_that_held_things_up_is_told(
+        self, load, stages, monkeypatch
+    ) -> None:
+        held = replace(NEVER, held_up=7.0)
+        monkeypatch.setattr(play, "play", lambda *_a, **_k: held)
+        a, _ = household.play_in(stages, load())
+        assert "still starting after a restart" in a.warnings[0]
+        assert "7.0s" in a.warnings[0]
+
+    def test_each_can_be_restarted(self, load, stages, monkeypatch) -> None:
+        given: list[play.Power] = []
+
+        def played(*_a: Any, power: play.Power, **_k: Any) -> play.Played:
+            power.stop()
+            given.append(power)
+            return NEVER
+
+        monkeypatch.setattr(play, "play", played)
+        _ = household.play_in(stages, load())
+        assert len(given) == 2
+        assert all(
+            stage.instance.calls.count("stop") >= 2  # type: ignore[attr-defined]
+            for stage in stages
+        )
+
 
 def test_the_truth_is_added_to_what_was_lived(load, tmp_path) -> None:
     script = load(extra="    occupied: [{from: 1m, to: 2m}]\n")
@@ -720,7 +746,9 @@ def test_a_sensor_unavailable_only_while_it_is_down(load) -> None:
     """It never reaches the helper, or a button's would be nonsense."""
     script = load(
         "[{at: 70s, sensor: motion_1, state: unavailable, for: 10s}, "
-        "{at: 71s, sensor: media_1, state: unknown, for: 5s}]",
+        "{at: 71s, sensor: media_1, state: unknown, for: 5s}, "
+        # Nothing comes after this one to put its helper right again.
+        "{at: 72s, sensor: button_1, state: unavailable, for: 5s}]",
         top="restarts: [{at: 1m, for: 1m}]",
     )
     house, machine, _, _ = _restart(script)
@@ -791,3 +819,17 @@ def test_restarting_waits_until_it_is_ready_with_the_helpers_in_place(
     power.stop()
     power.start({"input_boolean.a": "on"})
     assert done == ["stop", "start with on", "ready", "running"]
+
+
+def test_a_helper_that_says_nothing_is_not_started_with_it() -> None:
+    states = {
+        "input_boolean.a": "on",
+        "input_number.b": "unavailable",
+        "input_select.c": "unknown",
+        "input_button.d": "2026-12-01T00:00:00+00:00",
+        "sensor.e": "1",
+    }
+    client: Any = SimpleNamespace(
+        states=lambda: [{"entity_id": e, "state": s} for e, s in states.items()]
+    )
+    assert play._helper_states(client) == {"input_boolean.a": "on"}  # noqa: SLF001

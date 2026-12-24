@@ -433,7 +433,9 @@ def score_area(
     arrivals = {a for a, _ in truth}
     on_until = {b for _, b in status}
     for (_, broke_off), (resumed, _) in pairwise(truth):
-        if broke_off in on_until and any(a < broke_off < b for a, b in merged):
+        if broke_off in on_until and any(
+            a < broke_off and resumed < b for a, b in merged
+        ):
             arrivals.discard(resumed)
     clears = [
         (a, b)

@@ -433,3 +433,5 @@ def test_forgetting_over_a_restart_is_a_false_clear() -> None:
     assert _gap_score([(0, 600)], [(0, 30)]).false_clears == 1
     # Someone else's visit: slow to notice, not forgetful.
     assert _gap_score([(0, 100), (110, 600)], [(0, 100)]).false_clears == 0
+    # They left while it was stopped, and someone came in later.
+    assert _gap_score([(0, 105), (200, 600)], [(0, 100)]).false_clears == 0

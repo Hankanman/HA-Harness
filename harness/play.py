@@ -240,8 +240,8 @@ class _Sensors:
     def knob_move(self, room: RoomScript, event: Event) -> dict[str, str]:
         """The helper an event moves, for one that happens while nobody looks.
 
-        None if it only shows the sensor as unavailable or unknown, which is
-        written over its state and never reaches the helper.
+        Nothing if it only shows the sensor as unavailable or unknown, which
+        is written over its state and never reaches the helper.
         """
         if event.state in (UNAVAILABLE, UNKNOWN):
             return {}
