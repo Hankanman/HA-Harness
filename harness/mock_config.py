@@ -402,6 +402,26 @@ def device_spec(profile: Profile) -> dict[str, Any]:
     return {"devices": devices, "entities": entities}
 
 
+def built_entities(profile: Profile) -> set[str]:
+    """Every entity id a house has that an integration could be pointed at.
+
+    The mock sensors, the helpers that move them, and the household's
+    presence sensors.
+    """
+    found = {entity["entity_id"] for entity in device_spec(profile)["entities"]}
+    for domain, helpers in _helpers(profile).items():
+        found |= {f"{domain}.{object_id}" for object_id in helpers}
+    if profile.household is not None:
+        # Slow to import, and only a build that asks needs it.
+        from homeassistant.util import slugify  # noqa: PLC0415
+
+        found |= {
+            f"binary_sensor.{slugify(sensor['name'])}"
+            for sensor in _household_sensors(profile)
+        }
+    return found
+
+
 def _template_entities(profile: Profile) -> list[dict[str, Any]]:
     """The household's template sensors: presence, phones, sleep.
 

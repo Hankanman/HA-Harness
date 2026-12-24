@@ -107,6 +107,7 @@ is: `people[0].routine[2].stays[1].room: no room 'attic'`.
 | `people` | | The residents. |
 | `visitors` | | People who come and go: a cleaner, a dog walker. |
 | `pets` | | Animals. |
+| `integrations` | | What the house asks of an integration, by its plugin's name. See [For an integration](#for-an-integration). |
 
 A house with no `people` is an empty house whose rooms are occupied at random
 (as `minimal` is): every room then needs an `occupancy`. Visitors and pets need
@@ -193,6 +194,25 @@ The built-in roles, as `family` and `couple` use them, are
 `secondary_friend` and `infant_friend` for visitors. They follow the family's
 shared calendar (dinner, the school run, weekends away) and expect the rooms
 named in `places`.
+
+### For an integration
+
+`integrations` holds settings for the integrations you install in the house, under
+their plugin's name. Each is read by that plugin when it is installed, and ignored
+otherwise.
+
+```yaml
+integrations:
+  aod:
+    away_entity: lounge.custom_binary_1
+```
+
+| Key | Meaning |
+| --- | --- |
+| `aod.away_entity` | The entity Area Occupancy Detection's away mode follows: an entity id the house has (`binary_sensor.vacation_mode`, `input_boolean.mock_lounge_custom_binary_1`), or a room's sensor (`lounge.custom_binary_1`). It has to be a `binary_sensor`, `input_boolean` or `switch`. |
+
+`harness new` refuses an entity the house doesn't have. `family` uses its vacation
+mode without being told.
 
 ## Routines
 

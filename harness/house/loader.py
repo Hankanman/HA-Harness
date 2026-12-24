@@ -661,6 +661,7 @@ def _profile(data: Mapping[str, Any], *, thorough: bool = True) -> Profile:
             "people",
             "visitors",
             "pets",
+            "integrations",
         },
         {"name", "description", "rooms"},
     )
@@ -714,6 +715,12 @@ def _profile(data: Mapping[str, Any], *, thorough: bool = True) -> Profile:
         for n, room in enumerate(layout.get("shut_to_pets", ()))
     )
 
+    integrations = {
+        str(plugin): _mapping(asked, f"integrations.{plugin}")
+        for plugin, asked in _mapping(
+            data.get("integrations", {}), "integrations"
+        ).items()
+    }
     weeks = parse_week(data.get("week"), "week")
 
     def people(key: str, kind: str) -> tuple[Person, ...]:
@@ -736,7 +743,10 @@ def _profile(data: Mapping[str, Any], *, thorough: bool = True) -> Profile:
                     f"rooms.{area.slug}: needs occupancy, or the house needs people"
                 )
         return Profile(
-            name=name, description=str(data["description"]), areas=tuple(areas.values())
+            name=name,
+            description=str(data["description"]),
+            areas=tuple(areas.values()),
+            integrations=integrations,
         )
     visitors = people("visitors", "visitor")
     pets = people("pets", "pet")
@@ -758,6 +768,7 @@ def _profile(data: Mapping[str, Any], *, thorough: bool = True) -> Profile:
             doors=tuple(doors),
             shut_to_pets=shut,
         ),
+        integrations=integrations,
     )
 
 
