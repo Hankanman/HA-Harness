@@ -230,3 +230,83 @@ def test_moves_nobody_could_make_are_refused(
 def test_a_stranger_is_refused(tmp_path: Path) -> None:
     with pytest.raises(scenario.ScenarioError, match="nobody of that name"):
         _people(tmp_path, "{stranger: [{at: 1m, state: away}]}")
+
+
+def _restarts(tmp_path: Path, restarts: str, events: str = "[]") -> scenario.Scenario:
+    path = tmp_path / "restarts.yaml"
+    path.write_text(
+        "profile: couple\nduration: 10m\n"
+        f"rooms: {{office: {{events: {events}}}}}\nrestarts: {restarts}\n"
+    )
+    return scenario.load(path)
+
+
+def test_restarts_at_once_and_after_a_while(tmp_path: Path) -> None:
+    script = _restarts(tmp_path, "[{at: 1m}, {at: 2m, for: 5m}]")
+    assert [(r.at, r.until) for r in script.restarts] == [(60, 60), (120, 420)]
+    shown = scenario.describe(script)
+    assert "0:01:00  Home Assistant restarts" in shown
+    assert "0:02:00  Home Assistant is down until 0:07:00" in shown
+
+
+@pytest.mark.parametrize(
+    ("restarts", "message"),
+    [
+        ("[{at: 5m, for: 5m}]", "back before the script ends"),
+        ("[{at: 10m}]", "back before the script ends"),
+        ("[{at: 1m, for: 2m}, {at: 3m}]", "the one above it is over"),
+        ("[{at: 1m, for: 0s}]", "more than nothing"),
+        ("[{for: 1m}]", "at"),
+        ("{at: 1m}", "expected a list"),
+    ],
+)
+def test_restarts_that_cannot_be_are_refused(
+    tmp_path: Path, restarts: str, message: str
+) -> None:
+    with pytest.raises(scenario.ScenarioError, match=message):
+        _restarts(tmp_path, restarts)
+
+
+@pytest.mark.parametrize(
+    ("events", "refused"),
+    [
+        ("[{at: 1m, sensor: motion_1, state: unavailable}]", True),
+        ("[{at: 3m, sensor: motion_1, state: unknown}]", True),
+        ("[{at: 1m, sensor: motion_1, state: unavailable, for: 30s}]", False),
+        ("[{at: 1m, sensor: motion_1, state: unavailable, for: 2m}]", False),
+        ("[{at: 5m, sensor: motion_1, state: unavailable}]", False),
+        ("[{at: 4m, sensor: motion_1, state: unavailable}]", True),
+    ],
+)
+def test_nothing_is_unavailable_across_a_restart(
+    tmp_path: Path, events: str, refused: bool
+) -> None:
+    if refused:
+        with pytest.raises(scenario.ScenarioError, match="once Home Assistant is back"):
+            _restarts(tmp_path, "[{at: 2m, for: 2m}]", events)
+    else:
+        _restarts(tmp_path, "[{at: 2m, for: 2m}]", events)
+
+
+@pytest.mark.parametrize(
+    ("at", "refused"), [("1m", False), ("2m", True), ("4m", True), ("5m", False)]
+)
+def test_a_button_is_not_pressed_while_it_is_down(
+    tmp_path: Path, at: str, refused: bool
+) -> None:
+    path = tmp_path / "pressed.yaml"
+    path.write_text(
+        "name: pressed\nprofile: house.yaml\nduration: 10m\n"
+        f"rooms: {{den: {{events: [{{at: {at}, sensor: button_1, state: press}}]}}}}\n"
+        # The first is over by then: every one of them has to be checked.
+        "restarts: [{at: 10s}, {at: 2m, for: 2m}]\n"
+    )
+    (tmp_path / "house.yaml").write_text(
+        "name: den\ndescription: x\nrooms:\n"
+        "  den: {purpose: work, sensors: {button: 1}, occupancy: {night: 0, morning: 0, day: 0, evening: 0}}\n"
+    )
+    if refused:
+        with pytest.raises(scenario.ScenarioError, match="is pressed at"):
+            scenario.load(path)
+    else:
+        assert len(scenario.load(path).restarts) == 2

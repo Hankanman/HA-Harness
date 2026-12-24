@@ -380,3 +380,58 @@ class TestEntityTemplate:
     def test_a_template_needs_the_area(self) -> None:
         with pytest.raises(ValueError, match=r"\{area\}"):
             score.entity_template("binary_sensor.occupied")
+
+
+def test_time_after_home_assistant_stopped_is_not_scored(tmp_path) -> None:
+    """The last state before a stop would otherwise last until it was back."""
+    entity = "binary_sensor.kitchen_occupied"
+    log = score.TruthLog(tmp_path / score.TRUTH_FILE, reset=True)
+    log.window(_at(0), _at(60))
+    _recorder(
+        tmp_path / "home-assistant_v2.db",
+        [
+            (entity, "on", _at(0)),
+            (entity, "unavailable", _at(40)),
+            (entity, "off", _at(41)),
+        ],
+    )
+    entity_for = score.entity_template("binary_sensor.{area}_occupied")
+    areas = [("kitchen", "Kitchen")]
+    [before] = score.score_instance(tmp_path, areas, entity_for)
+    [after] = score.score_instance(tmp_path, areas, entity_for, stopped=[_at(20)])
+    assert before.false_minutes == pytest.approx(40)
+    assert after.false_minutes == pytest.approx(20)
+    assert after.hours == pytest.approx((60 - 21) / 60)
+
+
+def _gap_score(truth, status):
+    """Grade ten minutes with Home Assistant stopped from 100 s to 110 s."""
+
+    def spans(pairs):
+        zero = _at(0)
+        return [
+            (zero + timedelta(seconds=a), zero + timedelta(seconds=b)) for a, b in pairs
+        ]
+
+    scored = spans([(0, 100), (110, 600)])
+    return score.score_area("Hall", spans(truth), spans(status), scored)
+
+
+def test_a_clear_nobody_saw_times_no_lag() -> None:
+    """Else a restart soon after someone leaves makes a slow version look fast."""
+    assert _gap_score([(0, 90)], [(0, 100)]).clear_lag_median is None
+    assert _gap_score([(0, 90)], [(0, 95)]).clear_lag_median == 5
+    # On until the scored time ran out: the same.
+    assert _gap_score([(0, 300)], [(0, 100), (110, 600)]).clear_lag_median is None
+
+
+def test_forgetting_over_a_restart_is_a_false_clear() -> None:
+    assert _gap_score([(0, 600)], [(0, 100)]).false_clears == 1
+    assert _gap_score([(0, 600)], [(0, 100), (110, 600)]).false_clears == 0
+    # Never on, or off before it: nothing was forgotten, or it was already counted.
+    assert _gap_score([(0, 600)], []).false_clears == 0
+    assert _gap_score([(0, 600)], [(0, 30)]).false_clears == 1
+    # Someone else's visit: slow to notice, not forgetful.
+    assert _gap_score([(0, 100), (110, 600)], [(0, 100)]).false_clears == 0
+    # They left while it was stopped, and someone came in later.
+    assert _gap_score([(0, 105), (200, 600)], [(0, 100)]).false_clears == 0

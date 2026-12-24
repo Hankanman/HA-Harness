@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 import json
 from pathlib import Path
@@ -13,6 +14,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import yaml
 
 from harness import cli, play, scenario, score
 from harness.client import ApiError
@@ -544,6 +546,31 @@ class TestSideBySide:
         assert a.warnings == []
         assert "still not clear" in b.warnings[0]
 
+    def test_a_restart_that_held_things_up_is_told(
+        self, load, stages, monkeypatch
+    ) -> None:
+        held = replace(NEVER, held_up=7.0)
+        monkeypatch.setattr(play, "play", lambda *_a, **_k: held)
+        a, _ = household.play_in(stages, load())
+        assert "still starting after a restart" in a.warnings[0]
+        assert "7.0s" in a.warnings[0]
+
+    def test_each_can_be_restarted(self, load, stages, monkeypatch) -> None:
+        given: list[play.Power] = []
+
+        def played(*_a: Any, power: play.Power, **_k: Any) -> play.Played:
+            power.stop()
+            given.append(power)
+            return NEVER
+
+        monkeypatch.setattr(play, "play", played)
+        _ = household.play_in(stages, load())
+        assert len(given) == 2
+        assert all(
+            stage.instance.calls.count("stop") >= 2  # type: ignore[attr-defined]
+            for stage in stages
+        )
+
 
 def test_the_truth_is_added_to_what_was_lived(load, tmp_path) -> None:
     script = load(extra="    occupied: [{from: 1m, to: 2m}]\n")
@@ -626,3 +653,183 @@ def test_someone_who_does_not_leave_stops_the_run(tmp_path: Path) -> None:
             sleep=clock.sleep,
             clock=clock,
         )
+
+
+class Machine:
+    """What stops and starts ``House``, taking its time over both."""
+
+    def __init__(self, house: House, *, forgets: bool = False) -> None:
+        self.house = house
+        self.forgets = forgets
+        self.log: list[tuple[str, float]] = []
+        self.started_with: dict[str, str] = {}
+
+    def stop(self) -> None:
+        self.log.append(("stop", self.house.clock() - 100))
+        self.house.clock.sleep(2)
+
+    def start(self, helpers: dict[str, str]) -> None:
+        self.log.append(("start", self.house.clock() - 100))
+        self.started_with = helpers
+        if not self.forgets:
+            self.house.found |= helpers
+        for knob, entity in self.house.mirrors.items():
+            self.house.found[entity] = self.house.found[knob]
+        self.house.clock.sleep(10)
+
+
+def _restart(script: scenario.Scenario, *, forgets: bool = False):
+    clock = Clock()
+    house = House(script.profile, clock)
+    machine = Machine(house, forgets=forgets)
+    lines: list[str] = []
+    played = play.play(
+        house,  # type: ignore[arg-type]
+        script,
+        power=play.Power(machine.stop, machine.start),
+        log=lines.append,
+        sleep=clock.sleep,
+        clock=clock,
+    )
+    return house, machine, played, lines
+
+
+MOTION = "input_boolean.mock_lounge_motion_1"
+
+
+def test_what_happens_while_it_is_down_is_there_when_it_is_back(load) -> None:
+    script = load(
+        "[{at: 1m, sensor: motion_1, state: on}, {at: 1m, sensor: media_1, "
+        "state: playing}, {at: 3m, sensor: media_1, state: paused}, "
+        "{at: 6m, sensor: motion_1, state: off}]",
+        top="restarts: [{at: 2m, for: 2m}]",
+    )
+    house, machine, played, lines = _restart(script)
+    assert machine.log == [("stop", 120), ("start", 240)]
+    # Still on from before, and paused meanwhile without being told so.
+    assert machine.started_with[MOTION] == "on"
+    assert machine.started_with["input_select.mock_lounge_media_1"] == "paused"
+    assert [at for at, knob, _ in house.calls] == [60, 60, 360]
+    assert len(played.stopped) == 1
+    assert played.latest == 0
+    assert any("paused (while it is down)" in line for line in lines)
+    assert any("0:04:10  Home Assistant is back" in line for line in lines)
+
+
+def test_what_is_due_before_it_is_back_lands_late(load) -> None:
+    script = load(
+        "[{at: 65s, sensor: motion_1, state: on}]", top="restarts: [{at: 1m}]"
+    )
+    house, machine, played, lines = _restart(script)
+    assert machine.log == [("stop", 60), ("start", 62)]
+    assert house.calls == [(72, MOTION, "on")]
+    # Its own fault, not that of a busy machine.
+    assert (played.held_up, played.latest) == (7, 0)
+    assert any("(7.0s late)" in line for line in lines)
+
+
+def test_a_helper_that_comes_back_wrong_stops_the_run(load) -> None:
+    script = load(
+        "[{at: 90s, sensor: motion_1, state: on}]", top="restarts: [{at: 1m, for: 1m}]"
+    )
+    with pytest.raises(play.PlayError, match="0:01:00: .*motion_1 came back as 'off'"):
+        _restart(script, forgets=True)
+
+
+def test_a_restart_as_the_script_ends_is_told(load) -> None:
+    script = load(top="restarts: [{at: 1m}, {at: 9m55s}]")
+    _, _, played, _ = _restart(script)
+    assert played.held_up == 7  # back at 10:07, in a ten minute script
+
+
+def test_a_sensor_unavailable_only_while_it_is_down(load) -> None:
+    """It never reaches the helper, or a button's would be nonsense."""
+    script = load(
+        "[{at: 70s, sensor: motion_1, state: unavailable, for: 10s}, "
+        "{at: 71s, sensor: media_1, state: unknown, for: 5s}, "
+        # Nothing comes after this one to put its helper right again.
+        "{at: 72s, sensor: button_1, state: unavailable, for: 5s}]",
+        top="restarts: [{at: 1m, for: 1m}]",
+    )
+    house, machine, _, _ = _restart(script)
+    assert not {"unavailable", "unknown"} & set(machine.started_with.values())
+    assert machine.started_with[MOTION] == "off"
+    assert house.calls == []
+
+
+def test_a_restart_comes_first_and_takes_all_until_it_is_over(load) -> None:
+    script = load(
+        "[{at: 1m, sensor: motion_1, state: on}, "
+        "{at: 2m, sensor: motion_1, state: off}]",
+        top="restarts: [{at: 1m, for: 1m}]",
+    )
+    house, machine, played, _ = _restart(script)
+    assert house.calls == []
+    assert machine.started_with[MOTION] == "off"
+    assert played.held_up == 0
+
+
+def test_a_restart_needs_something_to_restart(load) -> None:
+    with pytest.raises(play.PlayError, match="can't be done here"):
+        _play(load(top="restarts: [{at: 1m}]"))
+
+
+def test_helpers_start_as_they_were_and_the_file_is_put_back(tmp_path: Path) -> None:
+    path = tmp_path / "configuration.yaml"
+    original = (
+        "# a comment\ninput_boolean:\n  a: {name: A, initial: 'off'}\n  b: {name: B}\n"
+        "input_number:\n  n: {initial: 1}\n"
+    )
+    path.write_text(original)
+    helpers = {
+        "input_boolean.a": "on",
+        "input_boolean.b": "off",
+        "input_number.n": "7.5",
+        "input_select.elsewhere": "x",
+    }
+    instance: Any = SimpleNamespace(path=tmp_path)
+    with household.starting_with(instance, helpers):
+        config = yaml.safe_load(path.read_text())
+    assert config["input_boolean"]["a"]["initial"] == "on"
+    assert config["input_boolean"]["b"]["initial"] == "off"
+    assert config["input_number"]["n"]["initial"] == 7.5
+    assert "input_select" not in config
+    assert path.read_text() == original
+
+
+def test_restarting_waits_until_it_is_ready_with_the_helpers_in_place(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "configuration.yaml"
+    path.write_text("input_boolean:\n  a: {initial: 'off'}\n")
+    done: list[str] = []
+
+    def start() -> None:
+        config = yaml.safe_load(path.read_text())
+        done.append(f"start with {config['input_boolean']['a']['initial']}")
+
+    instance: Any = SimpleNamespace(
+        path=tmp_path,
+        stop=lambda: done.append("stop"),
+        start=start,
+        wait_until_ready=lambda: done.append("ready"),
+        wait_for_running=lambda: done.append("running"),
+    )
+    power = household._power(instance)  # noqa: SLF001
+    power.stop()
+    power.start({"input_boolean.a": "on"})
+    assert done == ["stop", "start with on", "ready", "running"]
+
+
+def test_a_helper_that_says_nothing_is_not_started_with_it() -> None:
+    states = {
+        "input_boolean.a": "on",
+        "input_number.b": "unavailable",
+        "input_select.c": "unknown",
+        "input_button.d": "2026-12-01T00:00:00+00:00",
+        "sensor.e": "1",
+    }
+    client: Any = SimpleNamespace(
+        states=lambda: [{"entity_id": e, "state": s} for e, s in states.items()]
+    )
+    assert play._helper_states(client) == {"input_boolean.a": "on"}  # noqa: SLF001

@@ -21,6 +21,8 @@ import sys
 import threading
 from typing import Any
 
+import yaml
+
 from .. import cli, compare, play, scenario, score, simulate, sources, washing
 from ..client import Client
 from ..instance import Instance
@@ -441,6 +443,39 @@ def _together[T](
         return [future.result() for future in futures]
 
 
+@contextlib.contextmanager
+def starting_with(instance: Instance, helpers: Mapping[str, str]) -> Generator[None]:
+    """Have an instance's helpers start in these states, while in this block.
+
+    Most have a fixed state to start in, so without this a sensor that was on
+    would come back off.
+    """
+    path = instance.path / "configuration.yaml"
+    original = path.read_text(encoding="utf-8")
+    config = yaml.safe_load(original)
+    for entity, state in helpers.items():
+        domain, name = entity.split(".", 1)
+        if (helper := config.get(domain, {}).get(name)) is not None:
+            helper["initial"] = float(state) if domain == "input_number" else state
+    try:
+        _ = path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+        yield
+    finally:
+        _ = path.write_text(original, encoding="utf-8")
+
+
+def _power(instance: Instance) -> play.Power:
+    """How a script stops an instance and starts it again."""
+
+    def start(helpers: dict[str, str]) -> None:
+        with starting_with(instance, helpers):
+            _ = instance.start()
+            _ = instance.wait_until_ready()
+            instance.wait_for_running()
+
+    return play.Power(instance.stop, start)
+
+
 def play_in(stages: Sequence[Stage], script: scenario.Scenario) -> list[Run]:
     """Start the instances, play a scenario in all of them at once, and stop them."""
     with contextlib.ExitStack() as stack:
@@ -474,6 +509,7 @@ def play_in(stages: Sequence[Stage], script: scenario.Scenario) -> list[Run]:
             lambda stage, sleep: play.play(
                 clients[stage.label],
                 script,
+                power=_power(stage.instance),
                 # The same events everywhere, so one stage tells them.
                 log=say if stage is stages[0] else lambda _line: None,
                 sleep=sleep,
@@ -492,6 +528,12 @@ def play_in(stages: Sequence[Stage], script: scenario.Scenario) -> list[Run]:
             warnings.append(
                 f"an event landed {when.latest:.1f}s late; the machine may be too "
                 "busy for this script"
+            )
+        if when.held_up >= 1:
+            warnings.append(
+                f"Home Assistant was still starting after a restart when "
+                f"something was due, or the script was over, for up to "
+                f"{when.held_up:.1f}s; leave it longer to come back"
             )
         stage.instance.stop()  # so the recorder has written everything
         play.write_truth(stage.instance.path, script, when)
