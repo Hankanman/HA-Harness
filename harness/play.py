@@ -25,6 +25,7 @@ from .mock_config import (
     ROOM_AWAY,
     ROOM_UNKNOWN,
     VACATION_KNOB,
+    helper_states,
     knob_entity,
     online_knob,
     person_knob,
@@ -360,15 +361,10 @@ def _moments(client: Client, scenario: Scenario) -> list[_Moment]:
 
 
 def _helper_states(client: Client) -> dict[str, str]:
-    """What every helper is set to. A button's state is only its last press."""
-    return {
-        state["entity_id"]: state["state"]
-        for state in client.states()
-        if state["entity_id"].startswith(
-            ("input_boolean.", "input_number.", "input_select.")
-        )
-        and state["state"] not in (UNAVAILABLE, UNKNOWN)
-    }
+    """What every helper is set to."""
+    return helper_states(
+        (state["entity_id"], state["state"]) for state in client.states()
+    )
 
 
 def play(

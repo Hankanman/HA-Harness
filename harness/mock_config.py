@@ -23,9 +23,11 @@ buried in missing-dependency errors for integrations nobody is testing.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Generator, Iterable, Mapping
+import contextlib
 from datetime import UTC, datetime
 from math import ceil
+from pathlib import Path
 from typing import Any
 
 import yaml
@@ -727,3 +729,37 @@ def render(
         "# mirrors an input helper. Flip the input_boolean / input_select /\n"
         "# input_number / input_button to move what the integration sees.\n\n"
     ) + body
+
+
+@contextlib.contextmanager
+def starting_with(config_dir: Path, helpers: Mapping[str, str]) -> Generator[None]:
+    """Have an instance's helpers start in these states, while in this block.
+
+    Most have a fixed state to start in, so without this a sensor that was on
+    when Home Assistant stopped would come back off.
+    """
+    path = config_dir / "configuration.yaml"
+    original = path.read_text(encoding="utf-8")
+    config = yaml.safe_load(original)
+    for entity, state in helpers.items():
+        domain, name = entity.split(".", 1)
+        if (helper := config.get(domain, {}).get(name)) is not None:
+            helper["initial"] = float(state) if domain == "input_number" else state
+    try:
+        _ = path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+        yield
+    finally:
+        _ = path.write_text(original, encoding="utf-8")
+
+
+def helper_states(states: Iterable[tuple[str, str]]) -> dict[str, str]:
+    """The helpers that keep a state, of every ``(entity, state)`` there is.
+
+    A button doesn't: its state is only its last press.
+    """
+    return {
+        entity: state
+        for entity, state in states
+        if entity.startswith(("input_boolean.", "input_number.", "input_select."))
+        and state not in ("unavailable", "unknown")
+    }

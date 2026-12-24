@@ -21,6 +21,7 @@ directory, or pass the file to ``harness new --profile``.
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
+from datetime import time
 from pathlib import Path
 import random
 import re
@@ -28,6 +29,7 @@ from typing import Any
 
 import yaml
 
+from ..downtime import Downtime
 from ..household import (
     CLEANER,
     DOG,
@@ -717,6 +719,37 @@ def _check_follows(
         allowed.add(pet.slug)
 
 
+def _downtime(value: Any, where: str) -> tuple[Downtime, ...]:
+    """When Home Assistant is off, as ``{from, to}`` local times."""
+    if not isinstance(value, list):
+        raise ProfileError(f"{where}: a list, like [{{from: 01:00, to: 06:30}}]")
+    found: list[Downtime] = []
+    for n, raw in enumerate(value):
+        here = f"{where}[{n}]"
+        raw = _mapping(raw, here)
+        _keys(raw, here, {"from", "to", "chance"}, {"from", "to"})
+        off, on = (_clock(raw[key], f"{here}.{key}") for key in ("from", "to"))
+        if off == on:
+            raise ProfileError(f"{here}: from and to are the same time")
+        chance = raw.get("chance", 1)
+        if isinstance(chance, bool) or not isinstance(chance, (int, float)):
+            raise ProfileError(f"{here}.chance: a number from 0 to 1")
+        if not 0 <= chance <= 1:
+            raise ProfileError(f"{here}.chance: a number from 0 to 1 (got {chance})")
+        found.append(Downtime(off, on, float(chance)))
+    return tuple(found)
+
+
+def _clock(value: Any, where: str) -> time:
+    """A time of day, ``01:00`` or ``7:30``."""
+    match = (
+        re.fullmatch(r"(\d{1,2}):(\d{2})", value) if isinstance(value, str) else None
+    )
+    if match is None or int(match[1]) > 23 or int(match[2]) > 59:
+        raise ProfileError(f"{where}: a time of day, like 01:00 (got {value!r})")
+    return time(int(match[1]), int(match[2]))
+
+
 def _profile(data: Mapping[str, Any], *, thorough: bool = True) -> Profile:
     where = "the file"
     _keys(
@@ -732,6 +765,7 @@ def _profile(data: Mapping[str, Any], *, thorough: bool = True) -> Profile:
             "visitors",
             "pets",
             "integrations",
+            "downtime",
         },
         {"name", "description", "rooms"},
     )
@@ -803,6 +837,7 @@ def _profile(data: Mapping[str, Any], *, thorough: bool = True) -> Profile:
             for n, item in enumerate(found)
         )
 
+    downtime = _downtime(data.get("downtime", []), "downtime")
     residents = people("people", "resident")
     if not residents:
         # No one lives there: each room follows its own ``occupancy`` instead.
@@ -818,6 +853,7 @@ def _profile(data: Mapping[str, Any], *, thorough: bool = True) -> Profile:
             description=str(data["description"]),
             areas=tuple(areas.values()),
             integrations=integrations,
+            downtime=downtime,
         )
     visitors = people("visitors", "visitor")
     pets = people("pets", "pet")
@@ -840,6 +876,7 @@ def _profile(data: Mapping[str, Any], *, thorough: bool = True) -> Profile:
             shut_to_pets=shut,
         ),
         integrations=integrations,
+        downtime=downtime,
     )
 
 

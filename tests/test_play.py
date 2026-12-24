@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 import yaml
 
-from harness import cli, play, scenario, score
+from harness import cli, mock_config, play, scenario, score
 from harness.client import ApiError
 from harness.instance import Instance
 from harness.instance.base import MARKER
@@ -787,8 +787,7 @@ def test_helpers_start_as_they_were_and_the_file_is_put_back(tmp_path: Path) -> 
         "input_number.n": "7.5",
         "input_select.elsewhere": "x",
     }
-    instance: Any = SimpleNamespace(path=tmp_path)
-    with household.starting_with(instance, helpers):
+    with mock_config.starting_with(tmp_path, helpers):
         config = yaml.safe_load(path.read_text())
     assert config["input_boolean"]["a"]["initial"] == "on"
     assert config["input_boolean"]["b"]["initial"] == "off"

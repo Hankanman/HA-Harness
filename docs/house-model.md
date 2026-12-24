@@ -269,6 +269,32 @@ A phone can drop off too. With `phone_unavailable_when_away: true` on a
 which follows the tracker, is then `unknown` rather than `not_home`, as Home
 Assistant makes it.
 
+### Downtime
+
+Home Assistant isn't always on. It can be off overnight, or down for five minutes
+while it updates, and the house carries on without it. A profile says when, in the
+house's own time:
+
+```yaml
+downtime:
+  - {from: 01:00, to: 06:30}               # every night
+  - {from: 13:00, to: 13:05, chance: 0.2}  # one day in five
+```
+
+The history an instance lives then stops Home Assistant at those times and starts it
+again, with every sensor as the house has left it by then. What happened in between
+is in no recorder and no integration saw it. `harness score` leaves that time out,
+because there was nothing to answer.
+
+- The days a `chance` picks depend on the seed and the date.
+- An outage the history would begin in is left out, and one it would end in is cut
+  short: an instance is always up when its history is done.
+- `backfill.log` holds the warnings and errors of the whole history.
+  `home-assistant.log` starts afresh each time Home Assistant does.
+- It applies to the history only. The live simulation never stops Home Assistant, and
+  nor does `--seed-db`. To restart it at an exact moment, use a
+  [scenario](scenarios.md#restarts).
+
 ## The mock devices
 
 Every sensor is a real entity on a real device, provided by the harness's own
