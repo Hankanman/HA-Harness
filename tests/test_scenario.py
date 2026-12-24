@@ -1,0 +1,182 @@
+"""Tests for scenario files."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import re
+
+import pytest
+
+from harness import cli, scenario
+from harness.profiles import ProfileError
+
+DOCS = Path(__file__).resolve().parent.parent / "docs" / "scenarios.md"
+
+HOUSE = """
+name: tiny
+description: One room and a broken one
+rooms:
+  lounge:
+    purpose: social
+    sensors: {motion: 2, media: 1, temperature: 1, button: 1, cover: 1}
+    occupancy: {night: 0, morning: 0.5, day: 0.5, evening: 0.5}
+  shed:
+    purpose: utility
+    sensors: {motion: 1}
+    faults: [{sensor: motion, kind: offline}]
+    occupancy: {night: 0, morning: 0, day: 0, evening: 0}
+"""
+
+
+@pytest.fixture
+def load(tmp_path: Path):
+    """Load a scenario whose lounge has these events."""
+    (tmp_path / "tiny.yaml").write_text(HOUSE)
+
+    def _load(events: str = "[]", *, room: str = "lounge", extra: str = "", top=""):
+        path = tmp_path / "it.yaml"
+        path.write_text(
+            f"profile: tiny.yaml\nduration: 10m\n{top}\n"
+            f"rooms:\n  {room}:\n    events: {events}\n{extra}"
+        )
+        return scenario.load(path)
+
+    return _load
+
+
+def _steps(found: scenario.Scenario) -> list[tuple[float, str, str | None]]:
+    return [
+        (e.at, e.entity.split("lounge_")[1], e.state) for e in found.rooms[0].events
+    ]
+
+
+class TestReading:
+    def test_the_guides_example_does_what_the_guide_says(self, tmp_path) -> None:
+        blocks = re.findall(r"```(yaml|text)\n(.*?)```", DOCS.read_text(), re.DOTALL)
+        path = tmp_path / "x.yaml"
+        path.write_text(next(text for kind, text in blocks if kind == "yaml"))
+        shown = next(text for kind, text in blocks if kind == "text")
+        assert scenario.describe(scenario.load(path)) == shown.rstrip()
+
+    def test_for_puts_back_what_was_there_before(self, load) -> None:
+        found = load(
+            "[{at: 1s, sensor: media_1, state: playing},"
+            " {at: 5s, sensor: media_1, state: unavailable, for: 2s},"
+            " {at: 9s, sensor: motion_1, state: on, for: 1.5s}]"
+        )
+        assert _steps(found) == [
+            (1, "media_1", "playing"),
+            (5, "media_1", "unavailable"),
+            (7, "media_1", "playing"),
+            (9, "motion_1", "on"),
+            (10.5, "motion_1", "off"),
+        ]
+
+    def test_a_number_goes_back_to_whatever_it_read(self, load) -> None:
+        found = load("[{at: 1s, sensor: temperature_1, state: 25, for: 1m}]")
+        assert _steps(found) == [
+            (1, "temperature_1", "25"),
+            (61, "temperature_1", None),
+        ]
+
+    def test_a_hold_may_end_as_the_next_begins(self, load) -> None:
+        found = load(
+            "[{at: 0s, sensor: motion_1, state: on, for: 5s},"
+            " {at: 5s, sensor: motion_1, state: unavailable}]"
+        )
+        assert [state for _, _, state in _steps(found)] == ["on", "off", "unavailable"]
+
+    @pytest.mark.parametrize(
+        ("text", "seconds"), [("3s", 3), ("5m", 300), ("1h30m", 5400), ("0.5s", 0.5)]
+    )
+    def test_times(self, load, text: str, seconds: float) -> None:
+        assert load(top=f"settle: {text}").settle == seconds
+
+    def test_a_quoted_and_a_bare_on_are_the_same(self, load) -> None:
+        events = "[{at: 0s, sensor: motion_1, state: %s}]"
+        assert load(events % "on") == load(events % '"on"')
+
+
+class TestRefusing:
+    @pytest.mark.parametrize(
+        ("events", "message"),
+        [
+            (
+                "[{at: 0s, sensor: mmwave_1, state: on}]",
+                "no 'mmwave_1' (it has motion_1",
+            ),
+            ("[{at: 0s, sensor: motion_3, state: on}]", "no 'motion_3'"),
+            ("[{at: 0s, sensor: motion_0, state: on}]", "no 'motion_0'"),
+            ("[{at: 0s, sensor: motion, state: on}]", "no 'motion'"),
+            ("[{at: 0s, sensor: motion_1, state: playing}]", "one of on, off"),
+            ("[{at: 0s, sensor: temperature_1, state: on}]", "a number from"),
+            ("[{at: 0s, sensor: temperature_1, state: 900}]", "a number from"),
+            ("[{at: 0s, sensor: button_1, state: on}]", "one of press"),
+            ("[{at: 0s, sensor: button_1, state: press, for: 1s}]", "no length"),
+            ("[{at: 5, sensor: motion_1, state: on}]", "with its unit"),
+            ("[{at: 10m, sensor: motion_1, state: on}]", "the script ends"),
+            ("[{at: 9m, sensor: motion_1, state: on, for: 2m}]", "the script ends"),
+            ("[{at: 0s, sensor: motion_1, state: on, for: 0s}]", "more than nothing"),
+            ("[{at: 0s, sensor: motion_1}]", "needs state"),
+            ("[{at: 0s, sensor: motion_1, state: on, hold: 1s}]", "unknown key 'hold'"),
+            (
+                (
+                    "[{at: 9s, sensor: motion_1, state: on},"
+                    " {at: 3s, sensor: motion_1, state: off}]"
+                ),
+                "in order",
+            ),
+            (
+                (
+                    "[{at: 1s, sensor: motion_1, state: on, for: 9s},"
+                    " {at: 3s, sensor: motion_1, state: off}]"
+                ),
+                "still held",
+            ),
+        ],
+    )
+    def test_events_that_would_not_do_what_they_say(
+        self, load, events: str, message: str
+    ) -> None:
+        with pytest.raises(scenario.ScenarioError, match=re.escape(message)) as err:
+            load(events)
+        assert "rooms.lounge.events[" in str(err.value)
+
+    def test_a_room_the_house_does_not_have(self, load) -> None:
+        with pytest.raises(ProfileError, match=r"no such room \(lounge, shed\)"):
+            load(room="attic")
+
+    def test_a_sensor_the_house_has_offline(self, load) -> None:
+        with pytest.raises(ProfileError, match="permanently offline"):
+            load("[{at: 0s, sensor: motion_1, state: on}]", room="shed")
+
+    @pytest.mark.parametrize(
+        ("spans", "message"),
+        [
+            ("[{from: 5s, to: 5s}]", "must come before"),
+            ("[{from: 5s, to: 11m}]", "by the end"),
+            ("[{from: 0s, to: 9s}, {from: 5s, to: 20s}]", "above it ends"),
+        ],
+    )
+    def test_occupancy_that_makes_no_sense(self, load, spans, message) -> None:
+        with pytest.raises(ProfileError, match=message):
+            load(extra=f"    occupied: {spans}\n")
+
+    def test_a_house_nobody_knows(self, tmp_path) -> None:
+        path = tmp_path / "x.yaml"
+        path.write_text("profile: nope\nduration: 1m\nrooms: {}\n")
+        with pytest.raises(ProfileError, match="no profile 'nope'"):
+            scenario.load(path)
+
+
+class TestCommand:
+    def test_it_prints_the_timeline(self, load, tmp_path, capsys) -> None:
+        load("[{at: 0s, sensor: motion_1, state: on}]")
+        assert cli.main(["scenario", str(tmp_path / "it.yaml")]) == 0
+        out = capsys.readouterr().out
+        assert "binary_sensor.lounge_motion_1 -> on" in out
+        assert "nobody is ever there" in out
+
+    def test_a_bad_file_is_one_line_and_status_2(self, tmp_path, capsys) -> None:
+        assert cli.main(["scenario", str(tmp_path / "missing.yaml")]) == 2
+        assert "missing.yaml" in capsys.readouterr().err
