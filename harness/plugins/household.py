@@ -2,18 +2,24 @@
 
 Asking for a profile (``new --profile``), or for anything that needs a
 lived-in house, installs this and the mock devices it moves. Its commands are
-the ones that need a house: ``simulate``, ``score`` and ``profiles``.
+the ones that need a house: ``simulate``, ``score``, ``compare`` and
+``profiles``.
 """
 
 from __future__ import annotations
 
 import argparse
 from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
+import json
+from pathlib import Path
+import shlex
 import sys
 from typing import Any
 
-from .. import cli, score, simulate, washing
+from .. import cli, compare, score, simulate, sources, washing
 from ..instance import Instance
+from ..instance.base import MARKER
 from ..profiles import DEFAULT_PROFILE, PROFILES
 from . import Plugin
 
@@ -136,6 +142,115 @@ def cmd_score(args: argparse.Namespace) -> int:
     return cli.after_command("score", args, instance)
 
 
+def _compare_plan(args: argparse.Namespace) -> compare.Plan:
+    """What ``compare``'s arguments ask for.
+
+    Raises:
+        CompareError: If they don't make sense together.
+    """
+    if args.days < 1:
+        raise compare.CompareError("--days must be 1 or more: there is no history")
+    score_days = args.score_days or args.days
+    if score_days > args.days:
+        raise compare.CompareError(
+            f"--score-days {score_days:g} is more than the {args.days} days lived"
+        )
+    if args.seeds < 1:
+        raise compare.CompareError("--seeds must be 1 or more")
+    now = datetime.now(UTC)
+    until = args.until or now.replace(minute=0, second=0, microsecond=0)
+    if until > now:
+        raise compare.CompareError("--until is in the future: nothing is scored there")
+    return compare.Plan(
+        profile=args.profile or DEFAULT_PROFILE,
+        days=args.days,
+        score_days=score_days,
+        seeds=tuple(range(args.seed, args.seed + args.seeds)),
+        until=until,
+        time_zone=args.time_zone,
+        min_visit_seconds=args.min_visit,
+        entity=args.entity,
+        options=vars(args),
+    )
+
+
+def _compare(args: argparse.Namespace) -> None:
+    """Live and score every version under every seed, and report."""
+    if len(args.versions) < 2 or len(set(args.versions)) < len(args.versions):
+        raise compare.CompareError("name two or more different versions")
+    plan = _compare_plan(args)
+    asked = argparse.Namespace(integrations=args.versions)
+    versions = [
+        compare.Version(label, plugin, source)
+        for label, (plugin, source) in zip(
+            args.versions, cli.chosen_integrations(asked, args.available), strict=True
+        )
+    ]
+    warned: set[str] = set()
+
+    def warn(text: str) -> None:
+        if text not in warned:
+            warned.add(text)
+            print(f"warning: {text}", file=sys.stderr)
+
+    for version in versions:
+        _ = compare.entity_for(plan, version.plugin)  # before an hour of building
+        if stale := sources.stale(version.source):
+            warn(stale)
+
+    # Its own names, so it never meets an instance of yours or another run.
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    total, done = len(plan.seeds) * len(versions), 0
+    for seed in plan.seeds:
+        lived = None
+        for number, version in enumerate(versions, 1):
+            done += 1
+            path = cli.DEFAULT_ROOT / f"compare-{stamp}-{number}-seed{seed}"
+            print(f"\n[{done}/{total}] {version.label}, seed {seed}", flush=True)
+            try:
+                truth = compare.live(path, plan, version, seed, warn)
+            except KeyboardInterrupt:
+                _discard(path)
+                raise
+            except Exception:
+                if (path / MARKER).is_file():
+                    print(f"left {path} to look into", file=sys.stderr)
+                raise
+            if not args.keep:
+                _discard(path)
+            if lived is not None and truth != lived:
+                warn(
+                    f"seed {seed}: the versions did not live the same days, so "
+                    "their difference is not only their code"
+                )
+            lived = lived or truth
+        # After every seed, so a run that fails late still has the rest.
+        if args.save:
+            record = compare.to_record(plan, versions, shlex.join(sys.argv))
+            _ = Path(args.save).write_text(
+                json.dumps(record, indent=2) + "\n", encoding="utf-8"
+            )
+    print(f"\n{compare.format_comparison(plan, versions)}")
+    if args.save:
+        print(f"\nsaved {args.save}")
+
+
+def _discard(path: Path) -> None:
+    """Delete one of ``compare``'s own instances, finished or not."""
+    if (path / MARKER).is_file():
+        Instance.load(path, building=True).destroy()
+
+
+def cmd_compare(args: argparse.Namespace) -> int:
+    """Put versions of an integration through the same days, and score each."""
+    try:
+        _compare(args)
+    except (RuntimeError, OSError) as err:
+        print(f"{cli.colour('error', cli.RED)}: {err}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def cmd_simulate(args: argparse.Namespace) -> int:
     """Drive a running instance's sensors in real time."""
     instance = Instance.load(cli.instance_path(args))
@@ -186,8 +301,7 @@ class Household(Plugin):
     requires = ("devices",)
 
     def add_commands(self, subparsers: Any, available: Mapping[str, Plugin]) -> None:
-        """Add ``simulate``, ``score`` and ``profiles``."""
-        del available
+        """Add ``simulate``, ``score``, ``compare`` and ``profiles``."""
         sim = subparsers.add_parser(
             "simulate",
             help="drive a running instance's sensors in real time, following each "
@@ -249,6 +363,61 @@ class Household(Plugin):
         )
         grade.add_argument("--json", action="store_true", help="print JSON")
         grade.set_defaults(func=cmd_score)
+
+        versus = subparsers.add_parser(
+            "compare",
+            help="live the same days with two or more versions of an integration, "
+            "over several seeds, and score them side by side",
+        )
+        versus.add_argument(
+            "versions",
+            nargs="+",
+            metavar="VERSION",
+            help="what to compare, as new's --with takes it: aod@ref:main "
+            "aod@ref:next, say. Changes are shown against the first",
+        )
+        cli.add_history_arguments(
+            versus, without_profile=f"the {DEFAULT_PROFILE} profile"
+        )
+        versus.add_argument(
+            "--seeds",
+            type=int,
+            default=3,
+            help="how many seeds, counting up from --seed (default: 3)",
+        )
+        versus.add_argument(
+            "--score-days",
+            type=cli.positive_float,
+            default=None,
+            help="score only the last N of the days, leaving the rest to learn "
+            "from (default: all of them)",
+        )
+        versus.add_argument(
+            "--min-visit",
+            type=float,
+            default=0.0,
+            help="leave out visits shorter than this many seconds (walks through)",
+        )
+        versus.add_argument(
+            "--entity",
+            default=None,
+            help="the entity to grade per area, with {area} for its slug (default: "
+            "each integration's, from its plugin)",
+        )
+        versus.add_argument(
+            "--save",
+            default=None,
+            metavar="FILE",
+            help="write every seed's scores, and what was run, to this JSON file",
+        )
+        versus.add_argument(
+            "--keep",
+            action="store_true",
+            help="keep the instances (instances/compare-...) to look into",
+        )
+        for plugin in available.values():
+            plugin.add_build_arguments(versus)
+        versus.set_defaults(func=cmd_compare)
 
         profiles = subparsers.add_parser("profiles", help="list the available profiles")
         profiles.set_defaults(func=cmd_profiles)

@@ -531,6 +531,23 @@ def score_instance(
     return scores
 
 
+def house_totals(scores: Sequence[AreaScore]) -> dict[str, float]:
+    """The scores that add up over a house, by ``AreaScore`` field.
+
+    Accuracy is weighted by the hours scored; false clears a day and phantom
+    hours are the whole house's. Empty with no time scored.
+    """
+    hours = sum(s.hours for s in scores)
+    if not hours:
+        return {}
+    days = max(s.hours for s in scores) / 24
+    return {
+        "accuracy": sum((s.accuracy or 0.0) * s.hours for s in scores) / hours,
+        "false_clears_per_day": sum(s.false_clears for s in scores) / days,
+        "phantom_hours": sum(s.phantom_hours for s in scores),
+    }
+
+
 def format_scores(scores: Sequence[AreaScore]) -> str:
     """A table of scores, one row per area and a total."""
 
@@ -555,16 +572,11 @@ def format_scores(scores: Sequence[AreaScore]) -> str:
         f"{seconds(s.clear_lag_p90):>8}{seconds(s.detect_lag_median):>8}"
         for s in scores
     )
-    hours = sum(s.hours for s in scores)
-    if hours:
-        weighted = sum((s.accuracy or 0.0) * s.hours for s in scores) / hours
-        clears = sum(s.false_clears for s in scores)
-        days = max(s.hours for s in scores) / 24
+    if house := house_totals(scores):
         lines.append("-" * len(header))
         lines.append(
-            f"{'all areas':<16}{'':>7}{'':>7}{weighted:>7.1%}{'':>8}{'':>7}"
-            f"{clears / days if days else 0:>9.2f}"
-            f"{sum(s.phantom_hours for s in scores):>10.2f}"
+            f"{'all areas':<16}{'':>7}{'':>7}{house['accuracy']:>7.1%}{'':>8}{'':>7}"
+            f"{house['false_clears_per_day']:>9.2f}{house['phantom_hours']:>10.2f}"
         )
     return "\n".join(lines)
 

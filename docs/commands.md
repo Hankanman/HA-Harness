@@ -210,6 +210,32 @@ Grade an entity per area against the occupancy the harness drove.
 
 See [Scoring](scoring.md).
 
+## `compare`
+
+```bash
+harness compare VERSION VERSION [VERSION ...] [--profile NAME_OR_FILE] [--days N] [--score-days N]
+                [--seeds N] [--seed N] [--until TIME] [--time-zone ZONE]
+                [--entity TEMPLATE] [--min-visit S] [--save FILE] [--keep]
+```
+
+Live the same days with two or more versions of an integration, over several
+seeds, and score them side by side. A `VERSION` is anything `new --with` takes:
+`aod@ref:main`, `aod@2026.12.1`, a path.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--profile`, `--days`, `--time-zone` | `family`, `14`, `Europe/London` | As for `new`. |
+| `--score-days N` | all of them | Score only the last `N` days. |
+| `--seeds N` | `3` | How many seeds, counting up from `--seed`. |
+| `--seed N` | `1234` | The first seed. |
+| `--until TIME` | the last full hour | When the days end. |
+| `--entity`, `--min-visit` | | As for `score`. |
+| `--save FILE` | | Write every seed's scores, and what was run, as JSON. |
+| `--keep` | | Keep the instances (`instances/compare-...`). |
+
+Plugins' options for `new` work here too. If a build fails, its instance is left
+to look into. See [Comparing two versions](scoring.md#comparing-two-versions).
+
 ## `snapshot`
 
 ```bash

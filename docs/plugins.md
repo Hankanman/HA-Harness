@@ -130,7 +130,7 @@ In the order the harness calls them:
 | Hook | When | Does |
 | --- | --- | --- |
 | `profiles() -> list[Profile]` | Every command, at start-up | Houses to add to `--profile` and `harness profiles`. A name already taken is an error. |
-| `add_build_arguments(parser)` | Building the command line | Add options to `new`. Read them back from `context.options`. |
+| `add_build_arguments(parser)` | Building the command line | Add options to `new` and `compare`. Read them back from `context.options`. |
 | `add_commands(subparsers, available)` | Building the command line | Add commands of your own. `harness.cli.add_target_arguments` and `add_build_arguments` give them the standard options. |
 | `add_command_arguments(command, parser)` | Building the command line | Add options to one of the harness's commands; called with `"new"`, `"start"` and `"score"`. |
 | `local_path(project) -> Path \| None` | Resolving `--with` | Where the integration's code is in a checkout. Defaults to `custom_components/<domain>` if it holds a `manifest.json`. |

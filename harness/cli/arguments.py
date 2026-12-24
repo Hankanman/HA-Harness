@@ -141,6 +141,40 @@ def add_build_arguments(
             f"{', '.join(defaults) or NONE} (from pyproject.toml)"
         ),
     )
+    add_history_arguments(
+        parser,
+        without_profile=(
+            f"plain Home Assistant, or the {DEFAULT_PROFILE} profile if an "
+            "integration needs a house"
+        ),
+    )
+    parser.add_argument(
+        "--port",
+        type=port_number,
+        default=0,
+        help="port to listen on, 0 picks a free one (default: 0)",
+    )
+    _ = parser.add_argument(
+        "--no-frontend",
+        action="store_true",
+        help="skip the frontend for a faster boot (no clicking, API only)",
+    )
+    parser.add_argument(
+        "--force", action="store_true", help="replace an existing instance"
+    )
+    for plugin in available.values():
+        plugin.add_build_arguments(parser)
+
+
+def add_history_arguments(
+    parser: argparse.ArgumentParser, *, without_profile: str
+) -> None:
+    """Add the arguments describing the house and the days it lives.
+
+    Args:
+        parser: The subcommand parser to extend.
+        without_profile: What is built when ``--profile`` isn't given.
+    """
     _ = parser.add_argument(
         "--profile",
         default=None,
@@ -148,8 +182,7 @@ def add_build_arguments(
         help=(
             "the house to build: one of "
             f"{', '.join(sorted(PROFILES))}, or the path of a .yaml profile "
-            "file; without it plain Home Assistant, or the "
-            f"{DEFAULT_PROFILE} profile if an integration needs a house"
+            f"file; without it {without_profile}"
         ),
     )
     parser.add_argument(
@@ -161,7 +194,7 @@ def add_build_arguments(
     parser.add_argument(
         "--seed", type=int, default=1234, help="random seed for history (default: 1234)"
     )
-    parser.add_argument(
+    _ = parser.add_argument(
         "--until",
         type=backfill.aware_time,
         default=None,
@@ -170,7 +203,7 @@ def add_build_arguments(
             "with the same --until and --seed live identical histories, for A/B"
         ),
     )
-    parser.add_argument(
+    _ = parser.add_argument(
         "--time-zone",
         type=_time_zone,
         default="Europe/London",
@@ -179,19 +212,3 @@ def add_build_arguments(
             "DST is the more honest default (default: Europe/London)"
         ),
     )
-    parser.add_argument(
-        "--port",
-        type=port_number,
-        default=0,
-        help="port to listen on, 0 picks a free one (default: 0)",
-    )
-    parser.add_argument(
-        "--no-frontend",
-        action="store_true",
-        help="skip the frontend for a faster boot (no clicking, API only)",
-    )
-    parser.add_argument(
-        "--force", action="store_true", help="replace an existing instance"
-    )
-    for plugin in available.values():
-        plugin.add_build_arguments(parser)

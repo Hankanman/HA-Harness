@@ -68,8 +68,44 @@ entity that never said occupied, shown as `-` in the table), `false_clears`,
 
 ## Comparing two versions
 
-Build each with the same `--seed` and `--until`, so they live identical
-histories, then score both:
+`compare` puts two or more versions through the same days, over several seeds,
+and scores them side by side:
+
+```bash
+harness compare aod@ref:main aod@ref:next --days 14 --score-days 7 --seeds 5 --save result.json
+```
+
+Each version is named as `new --with` takes it. For every seed each version
+gets a fresh instance, lives the same days, is scored and is deleted. That is
+versions × seeds full builds, one after another, so try it with few days and
+one seed first.
+
+The table gives each figure as the mean over the seeds, with the lowest and
+highest. Every version after the first also gets a change column. It is worked
+out seed by seed, since the same seed is the same household on the same days,
+and then averaged. A change that keeps its sign across the seeds says far more
+than one that doesn't: seeds usually differ from each other by more than the
+versions do.
+
+`--score-days N` scores only the last `N` days and leaves the ones before for
+the integration to learn from. Without it everything is scored, the days before
+it had learned anything included.
+
+`--save FILE` writes every seed's scores for every area, with what is needed to
+run it again: the command, each version's source and commit, the Home Assistant
+and harness versions, the seeds, the days lived and scored, and the text of a
+profile file. It is rewritten after each seed, so a run that fails late still
+has the seeds before it.
+
+Compare commits (`@ref:`) or releases rather than `@local`: a linked checkout
+that is edited part-way through gives seeds that ran different code. `compare`
+warns when the checkout's commit changes, but can't see a second edit to files
+that already had uncommitted changes.
+
+### By hand
+
+To look into two instances yourself, build each with the same `--seed` and
+`--until`, so they live identical histories, then score both:
 
 ```bash
 harness new --name a --with my_thing@2026.11.0 --seed 7 --until 2026-12-01T00:00:00+00:00 --no-start
