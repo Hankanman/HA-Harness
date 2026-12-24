@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import time
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, cast, override
 
 from .. import plugins, sources
 from ..plugins import LocalIntegration, Plugin, PluginError
@@ -13,6 +13,7 @@ from .base import InstanceError
 from .process import Running
 
 if TYPE_CHECKING:
+    from ..client import Client
     from .instance import Instance
 
 
@@ -75,7 +76,21 @@ class Installed(Running):
                 raise InstanceError(f"{name}: {err}") from err
             self.meta["integrations"][name]["version"] = version
             sources.record_checkout(self.meta["integrations"][name])
+        for plugin, _notes in self.plugins():
+            plugin.restore_code(self.path)
         self.save()
+
+    @override
+    def start(self, *, timeout: float = 240.0, debug: bool = False) -> Client:
+        """Start Home Assistant, unless a plugin says it isn't safe to.
+
+        Raises:
+            PluginError: If one does.
+        """
+        if not self.is_running():
+            for plugin, _notes in self.plugins():
+                plugin.before_start(self.path)
+        return super().start(timeout=timeout, debug=debug)
 
     def wait_until_ready(self) -> dict[str, str]:
         """Block until every installed integration has finished setting up.

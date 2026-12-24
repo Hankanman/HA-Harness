@@ -26,7 +26,7 @@ A plugin can:
 Plugins are found by name, in this order, later ones replacing earlier ones of
 the same name:
 
-1. the bundled ones: `aod`, and the harness's own parts (`household`,
+1. the bundled ones: `aod`, `bermuda`, and the harness's own parts (`household`,
    `devices`, `backfill`);
 2. the `harness.plugins` entry-point group of installed packages;
 3. `[tool.harness.plugins]` in the `pyproject.toml` of the directory the
@@ -137,6 +137,7 @@ In the order the harness calls them:
 | `configure(context) -> Configured` | Building, after the code is installed, before anything is written | Return the config entries to seed, notes to keep and `configuration.yaml` sections to add. |
 | `seed_history(context, histories, meta) -> dict[str, int] \| None` | `new --seed-db` only | Write the generated history straight into the integration's store; return rows written per table, or `None` if it can't. No bundled plugin implements it. |
 | `after_create(instance, context)` | The instance is on disk and its backfill has been lived; not yet started | Anything else. |
+| `before_start(config_dir)` | Just before every start | Refuse to start an instance that isn't safe to. |
 | `wait_until_ready(instance, meta) -> str` | Every start | Block until the integration has set up; return a short status for the start report. The default waits for the entry in `meta["entry_id"]`, or any entry of the domain, to leave the setup states. |
 | `occupancy_entity(area_slug) -> str \| None` | `score` without `--entity` | The entity whose `on` means the area is occupied. The first installed plugin that names one is used. |
 | `after_command(command, args, instance) -> int` | After `score` | Act on options you added; a non-zero return fails the command. |
@@ -220,6 +221,35 @@ sensor in every room:
 ```bash
 harness new --with aod@latest --with path/to/custom_components/my_thing
 ```
+
+## The bundled `bermuda` plugin
+
+```bash
+harness new --with aod --with bermuda
+```
+
+A stand-in for [Bermuda BLE Trilateration](https://github.com/agittins/bermuda), for an
+integration that reads which room each phone is in. It has Bermuda's domain, unique ids,
+names and attributes (checked against v0.8.7), and needs no Bluetooth: a `bluetooth` of
+the harness's own takes the place of Home Assistant's in the instance, so the computer's
+real adapter is never used. Home Assistant leaves that out in safe mode, so `start`
+refuses to start such an instance in it.
+
+- **Receivers.** One in every room, each a device of the `bluetooth` integration.
+- **Phones.** One device per resident with a phone, with an Area sensor and a tracker,
+  which their `person` uses too. The room is that of their `sensor.<id>_area`
+  ([what it gets wrong](house-model.md#the-households-devices)), so it lags and slips
+  next door in the same way.
+- **Distances.** From each phone to each receiver, disabled until you enable them, as
+  Bermuda's are. They are measured every ten seconds: 2 m in the same room and 4 m more
+  for each doorway between. `--bermuda-noise` sets the spread of the error (0.4 by
+  default, 0 for exact), half of it shared by every receiver. A phone in no known room
+  has no distances.
+- **Options.** Configure, then Select devices, chooses the phones tracked.
+
+It leaves out Bermuda's floor, nearest-receiver and diagnostic sensors. Two receivers
+sharing an address, a receiver going quiet, and a phone left behind are not covered yet.
+`compare` installs only the versions it compares, so it can't have this beside them.
 
 ## The harness's parts
 
