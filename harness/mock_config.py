@@ -362,6 +362,8 @@ def device_spec(profile: Profile) -> dict[str, Any]:
             spec = CHANNELS[channel]
             for index in range(1, count + 1):
                 key = area.device_key(channel, index)
+                given = area.metadata.get(f"{channel}:{index}", {})
+                name = given.get("name") or _friendly(area, channel, index)
                 model = DEVICE_MODELS[channel]
                 if key in devices:
                     if model not in devices[key]["model"]:
@@ -372,7 +374,7 @@ def device_spec(profile: Profile) -> dict[str, Any]:
                         "name": (
                             f"{area.name} Multisensor {key.rsplit('_', 1)[1]}"
                             if shared
-                            else _friendly(area, channel, index)
+                            else name
                         ),
                         "model": model,
                         "manufacturer": "Harness",
@@ -382,12 +384,12 @@ def device_spec(profile: Profile) -> dict[str, Any]:
                     "platform": spec.domain,
                     "entity_id": entity_id(area, channel, index),
                     "unique_id": f"{area.slug}_{channel}_{index}",
-                    "name": _friendly(area, channel, index),
+                    "name": name,
                     "device": key,
                     "knob": knob_entity(area, channel, index),
                 }
-                if spec.device_class:
-                    entity["device_class"] = spec.device_class
+                if device_class := given.get("device_class", spec.device_class):
+                    entity["device_class"] = device_class
                 if spec.unit:
                     entity["unit"] = spec.unit
                 if spec.numeric is not None:

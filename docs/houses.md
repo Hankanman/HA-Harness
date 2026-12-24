@@ -135,6 +135,7 @@ letters, digits and `_`, starting with a letter (`living_room`, not
 | `faults` | `[]` | Misbehaving sensors: `{sensor: motion, index: 2, kind: dropouts}`. See [Faults](house-model.md#faults). |
 | `hold` | each kind's own | How long its PIRs and mmWaves hold on, in seconds: `{motion: 90}`. See [Hold times](house-model.md#hold-times). |
 | `shares` | `[]` | Other rooms' sensors that are this room's too: `[kitchen.motion_1]`. See [Shared sensors](house-model.md#shared-sensors). |
+| `metadata` | tidy | What a sensor is called and says it is, for one that isn't set up neatly: `{motion_1: {name: Sensor 3, device_class: none}}`. See [Untidy sensors](house-model.md#untidy-sensors). |
 | `wifi_covers` | | Rooms a `wifi_clients` access point here can see. |
 | `occupancy` | | For a house with no people: `{night, morning, day, evening}` probabilities of being occupied, and optionally `visit` (mean minutes, default 35) and `weekend` (a scale, default 1). |
 
