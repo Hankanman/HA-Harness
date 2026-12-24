@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 import time
 from typing import Any
@@ -21,11 +22,13 @@ from typing import Any
 from . import score
 from .client import ApiError, Client
 from .mock_config import (
+    ROOM_AWAY,
     ROOM_UNKNOWN,
     VACATION_KNOB,
     knob_entity,
     online_knob,
     person_knob,
+    person_sensor,
     phone_knob,
     room_knob,
     sleep_knob,
@@ -38,7 +41,15 @@ from .profiles import (
     MODEL_BUTTON,
     Profile,
 )
-from .scenario import UNAVAILABLE, UNKNOWN, Event, RoomScript, Scenario, clock_text
+from .scenario import (
+    UNAVAILABLE,
+    UNKNOWN,
+    Event,
+    PersonEvent,
+    RoomScript,
+    Scenario,
+    clock_text,
+)
 from .score import TRUTH_FILE, AreaScore, TruthLog
 from .timeline import SLEEP_CONFIDENCE
 
@@ -243,6 +254,24 @@ class _Sensors:
             raise PlayError(f"{event.entity} shows {found!r}, not {wanted!r}")
 
 
+def _move_person(client: Client, event: PersonEvent) -> None:
+    """Take someone out of the house, or back in, their phone with them."""
+    person, home = event.person, event.home
+    moves = [(person_knob(person), "on" if home else "off")]
+    if person.phone:
+        moves += [
+            (phone_knob(person), "on" if home else "off"),
+            (room_knob(person), ROOM_UNKNOWN if home else ROOM_AWAY),
+        ]
+    # As the live simulation has it, the phone goes first as they leave.
+    for knob, state in moves if home else reversed(moves):
+        _ = client.set_state(knob, state)
+    sensor = person_sensor(person)
+    found = (client.state(sensor) or {}).get("state")
+    if found != ("on" if home else "off"):
+        raise PlayError(f"{sensor} shows {found!r}, though {event.text()}")
+
+
 def play(
     client: Client,
     scenario: Scenario,
@@ -257,10 +286,20 @@ def play(
         PlayError: If an event didn't happen, saying which.
     """
     sensors = _Sensors(client, scenario)
-    events = sorted(
-        ((room, event) for room in scenario.rooms for event in room.events),
-        key=lambda item: item[1].at,
-    )
+    moments: list[tuple[float, str, Callable[[], None]]] = [
+        (event.at, event.text(), partial(_move_person, client, event))
+        for event in scenario.people
+    ]
+    moments += [
+        (
+            event.at,
+            f"{event.entity} -> {event.state or 'as it was before'}",
+            partial(sensors.apply, room, event),
+        )
+        for room in scenario.rooms
+        for event in room.events
+    ]
+    moments.sort(key=lambda moment: moment[0])
     start, began = datetime.now(UTC), clock()
 
     def wait_until(at: float) -> None:
@@ -268,17 +307,16 @@ def play(
             sleep(left)
 
     latest = 0.0
-    for room, event in events:
-        wait_until(event.at)
+    for at, text, happen in moments:
+        wait_until(at)
         try:
-            sensors.apply(room, event)
+            happen()
         except (ApiError, PlayError) as err:
-            raise PlayError(f"at {clock_text(event.at)}: {err}") from err
-        late = clock() - began - event.at
+            raise PlayError(f"at {clock_text(at)}: {err}") from err
+        late = clock() - began - at
         latest = max(latest, late)
         log(
-            f"  {clock_text(event.at):>10}  {event.entity} -> "
-            f"{event.state or 'as it was before'}"
+            f"  {clock_text(at):>10}  {text}"
             + (f" ({late:.1f}s late)" if late >= 1 else "")
         )
     wait_until(scenario.duration)
