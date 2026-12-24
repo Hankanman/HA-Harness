@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 PULSE_ENTRY = "entry"
 PULSE_CROSSING = "crossing"
@@ -233,6 +233,17 @@ class ChannelSpec:
         if asleep > 0 and self.p_active_asleep is not None:
             return self.p_active_asleep
         return self.p_active_empty
+
+
+def with_hold(spec: ChannelSpec, seconds: float) -> ChannelSpec:
+    """A PIR or mmWave that holds on for this long.
+
+    For a PIR that is after each detection; for an mmWave, after the room
+    empties.
+    """
+    if spec.model == MODEL_PIR:
+        return replace(spec, hold_seconds=seconds)
+    return replace(spec, release_seconds=seconds)
 
 
 # The channels a profile can ask for. Deliberately a useful subset rather than
@@ -522,6 +533,12 @@ CHANNELS: dict[str, ChannelSpec] = {
         ),
     ),
 }
+
+
+#: The kinds whose hold time a house can set.
+HOLD_CHANNELS = frozenset(
+    kind for kind, spec in CHANNELS.items() if spec.model in (MODEL_PIR, MODEL_MMWAVE)
+)
 
 
 #: Never active: seeded idle all along, so it reads as never triggered.

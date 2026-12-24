@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping
 from pathlib import Path
+import random
 import re
 from typing import Any
 
@@ -66,6 +67,7 @@ from .channels import (
     FAULT_STUCK,
     FAULT_TIMER,
     FAULT_UNAVAILABLE_WHEN_OFF,
+    HOLD_CHANNELS,
     SWITCHED_OFF_CHANNELS,
     Fault,
 )
@@ -99,6 +101,8 @@ _FAULTS = frozenset(
 #: What can go wrong with a sensor that reads numbers: the other faults
 #: change when something switches on and off.
 _NUMERIC_FAULTS = frozenset({FAULT_DROPOUTS, FAULT_OFFLINE, FAULT_SILENT})
+#: Seconds a PIR or mmWave can be set to hold on for: a day.
+_LONGEST_HOLD = 86400
 #: Day plans the harness has built in, for the people who live there.
 _RESIDENT_ROLES = frozenset(
     {
@@ -251,6 +255,7 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
             "appliances",
             "devices",
             "faults",
+            "hold",
             "wifi_covers",
             "occupancy",
         },
@@ -365,9 +370,67 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
         damp=_damp(spec.get("damp", 0.0), f"{where}.damp"),
         devices=devices,
         faults=tuple(faults),
+        holds=_holds(spec.get("hold", {}), f"{where}.hold", slug, sensors),
         wifi_covers=_names(spec.get("wifi_covers", []), f"{where}.wifi_covers"),
         occupancy=occupancy,
     )
+
+
+def _hold(value: Any, where: str) -> float:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not 1 <= value <= _LONGEST_HOLD
+    ):
+        raise ProfileError(
+            f"{where}: seconds, from 1 to {_LONGEST_HOLD} (got {value!r})"
+        )
+    return float(value)
+
+
+def _holds(
+    value: Any, where: str, slug: str, sensors: Mapping[str, Any]
+) -> dict[str, float]:
+    """How long a room's sensors hold on, by ``channel:index``.
+
+    A kind (``motion``) sets all of the room's, a numbered one (``motion_2``)
+    itself. A range gives each sensor its own time from it, drawn from the
+    sensor's name so that it is the same in every run.
+    """
+    value = _mapping(value, where)
+    found: dict[str, float] = {}
+    # Kinds first, whatever the order in the file, so a number overrides one.
+    for key in sorted(value, key=lambda key: str(key) not in sensors):
+        name, here = str(key), f"{where}.{key}"
+        if name in sensors:
+            channel, indexes = name, range(1, sensors[name] + 1)
+        else:
+            channel, _, number = name.rpartition("_")
+            if not number.isdecimal() or not (
+                1 <= int(number) <= sensors.get(channel, 0)
+            ):
+                raise ProfileError(
+                    f"{here}: not one of the room's sensors (write a kind, like "
+                    "motion, or one of them, like motion_2)"
+                )
+            indexes = range(int(number), int(number) + 1)
+        if channel not in HOLD_CHANNELS:
+            raise ProfileError(
+                f"{here}: only {', '.join(sorted(HOLD_CHANNELS))} have a hold time"
+            )
+        low = high = 0.0
+        if isinstance(value[key], Mapping):
+            _keys(value[key], here, {"from", "to"}, {"from", "to"})
+            low = _hold(value[key]["from"], f"{here}.from")
+            high = _hold(value[key]["to"], f"{here}.to")
+            if low > high:
+                raise ProfileError(f"{here}: from is more than to")
+        else:
+            low = high = _hold(value[key], here)
+        for index in indexes:
+            draw = random.Random(f"hold:{slug}:{channel}:{index}")
+            found[f"{channel}:{index}"] = round(draw.uniform(low, high), 1)
+    return found
 
 
 def _names(value: Any, where: str) -> tuple[str, ...]:

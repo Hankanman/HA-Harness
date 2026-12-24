@@ -160,6 +160,26 @@ PIRs), the bathroom (where a shower screen blinds a PIR), the parents'
 bedroom and, slow, the study. The children's rooms have PIRs only. The
 living room's first PIR and its mmWave are one device, a multisensor.
 
+### Hold times
+
+A PIR stays on for 45 seconds after each detection, and an mmWave for 30 seconds
+after the room empties (`mmwave_slow` for ten minutes). Real ones range from a few
+seconds to several minutes, and an integration may tell kinds of sensor apart by
+it. A room can set its own, in seconds:
+
+```yaml
+hall:
+  sensors: {motion: 3, mmwave: 1}
+  hold:
+    motion: {from: 5, to: 240}    # each of them its own, somewhere in between
+    motion_2: 10                  # but this one exactly
+    mmwave: 120
+```
+
+A range is drawn from the sensor's own name, so a sensor has the same hold in
+every run and under every seed. Changing one sensor's hold leaves every other
+sensor's history as it was.
+
 ### Faults
 
 Any sensor can be made to misbehave with a `faults` entry on its room:

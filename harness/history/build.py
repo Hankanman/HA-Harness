@@ -394,13 +394,12 @@ def generate(
             area_entities(area).items(), key=lambda item: CHANNELS[item[0]].is_numeric
         )
         for channel, entities in channels:
-            spec = CHANNELS[channel]
             for index, entity in enumerate(entities, start=1):
                 history.sensors.append(
                     _generate_sensor(
                         entity,
                         channel,
-                        spec,
+                        area.behaviour(channel, index),
                         history,
                         rng,
                         area.fault(channel, index),
