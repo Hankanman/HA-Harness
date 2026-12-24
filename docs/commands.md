@@ -261,6 +261,17 @@ Plugins' options for `new` work here too. Exits with status 2 if the file can't
 be used or the script can't be played as written; the instance is then left to
 look into.
 
+## `aod`
+
+```bash
+harness aod tracker [--name NAME | --dir DIR] [--area AREA] [--json]
+harness aod emissions [--name NAME | --dir DIR] [--area AREA] [--json]
+harness aod diff BEFORE.json AFTER.json [--min-change N] [--json]
+```
+
+Read what Area Occupancy Detection's room tracker has made of a house, from the
+bundled `aod` plugin. See [Reading its room tracker](plugins.md#reading-its-room-tracker).
+
 ## `snapshot`
 
 ```bash
