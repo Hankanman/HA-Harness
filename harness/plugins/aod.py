@@ -189,6 +189,10 @@ def area_config(area: AreaSpec, profile: Profile) -> dict[str, Any]:
     return config
 
 
+#: What the integration lets away mode follow.
+AWAY_DOMAINS = frozenset({"binary_sensor", "input_boolean", "switch"})
+
+
 def away_entity(profile: Profile) -> str | None:
     """The entity away mode follows in a house, if any.
 
@@ -206,8 +210,25 @@ def away_entity(profile: Profile) -> str | None:
             f"(it takes {', '.join(sorted(HOUSE_KEYS))})"
         )
     if HOUSE_AWAY_ENTITY not in wanted:
-        return VACATION_SENSOR if profile.name in AWAY_MODE_PROFILES else None
+        family = profile.name in AWAY_MODE_PROFILES and profile.household is not None
+        return VACATION_SENSOR if family else None
     name = str(wanted[HOUSE_AWAY_ENTITY])
+    found = _built(profile, name)
+    if found is None:
+        raise PluginError(
+            f"integrations.aod.{HOUSE_AWAY_ENTITY}: the house has no {name!r} (an "
+            "entity id, or a room's sensor like lounge.custom_binary_1)"
+        )
+    if found.split(".", 1)[0] not in AWAY_DOMAINS:
+        raise PluginError(
+            f"integrations.aod.{HOUSE_AWAY_ENTITY}: away mode can't follow {found}, "
+            f"only something that is on or off ({', '.join(sorted(AWAY_DOMAINS))})"
+        )
+    return found
+
+
+def _built(profile: Profile, name: str) -> str | None:
+    """The entity a house builds under this id, or as this sensor of a room."""
     room, _, sensor = name.partition(".")
     for area in profile.areas:
         if area.slug == room:
@@ -217,10 +238,7 @@ def away_entity(profile: Profile) -> str | None:
                         return entity
     if name in mock_config.built_entities(profile):
         return name
-    raise PluginError(
-        f"integrations.aod.{HOUSE_AWAY_ENTITY}: the house has no {name!r} (an "
-        "entity id, or a room's sensor like lounge.custom_binary_1)"
-    )
+    return None
 
 
 def entry_options(profile: Profile) -> dict[str, Any]:

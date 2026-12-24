@@ -110,7 +110,7 @@ class TestBundledAod:
         house = load_text(
             f"name: {name}\ndescription: One room\n"
             "rooms:\n  lounge:\n    purpose: social\n"
-            "    sensors: {motion: 1, custom_binary: 2}\n"
+            "    sensors: {motion: 1, custom_binary: 2, temperature: 1}\n"
             "people: [{id: a, name: A, bedroom: lounge, role: home_worker}]\n"
             f"integrations: {asked}\n"
         )
@@ -139,6 +139,14 @@ class TestBundledAod:
         assert self._away("{}") is None
         assert self._away("{thing: {whatever: 1}}") is None
 
+    def test_a_family_with_nobody_in_it_has_no_vacation_to_follow(self) -> None:
+        empty = load_text(
+            "name: family\ndescription: Empty\nrooms:\n  hall:\n    purpose: utility\n"
+            "    sensors: {motion: 1}\n"
+            "    occupancy: {night: 0, morning: 0, day: 0, evening: 0}\n"
+        )
+        assert aod.away_entity(empty) is None
+
     @pytest.mark.parametrize(
         ("asked", "message"),
         [
@@ -148,6 +156,14 @@ class TestBundledAod:
             ),
             ("{away_entity: input_boolean.nope}", "has no 'input_boolean.nope'"),
             ("{away: lounge.motion_1}", "unknown away"),
+            (
+                "{away_entity: lounge.temperature_1}",
+                "can't follow sensor.lounge_temperature_1",
+            ),
+            (
+                "{away_entity: input_number.mock_lounge_temperature_1}",
+                "can't follow input_number",
+            ),
         ],
     )
     def test_an_away_entity_the_house_lacks_is_refused(

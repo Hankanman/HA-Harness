@@ -209,7 +209,7 @@ integrations:
 
 | Key | Meaning |
 | --- | --- |
-| `aod.away_entity` | The entity Area Occupancy Detection's away mode follows: an entity id the house has (`binary_sensor.vacation_mode`, `input_boolean.mock_lounge_custom_binary_1`), or a room's sensor (`lounge.custom_binary_1`). |
+| `aod.away_entity` | The entity Area Occupancy Detection's away mode follows: an entity id the house has (`binary_sensor.vacation_mode`, `input_boolean.mock_lounge_custom_binary_1`), or a room's sensor (`lounge.custom_binary_1`). It has to be a `binary_sensor`, `input_boolean` or `switch`. |
 
 `harness new` refuses an entity the house doesn't have. `family` uses its vacation
 mode without being told.

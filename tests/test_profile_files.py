@@ -547,5 +547,12 @@ def test_what_a_house_asks_of_an_integration_is_a_mapping() -> None:
     text = SMALL + "integrations: {thing: {a: 1}}\n"
     assert load_text(text).integrations == {"thing": {"a": 1}}
     assert load_text(SMALL).integrations == {}
+    empty = (
+        "name: empty\ndescription: Nobody\nrooms:\n  hall:\n    purpose: utility\n"
+        "    sensors: {motion: 1}\n"
+        "    occupancy: {night: 0, morning: 0, day: 0, evening: 0}\n"
+    )
+    asked = load_text(empty + "integrations: {thing: {a: 1}}\n")
+    assert asked.integrations == {"thing": {"a": 1}}
     with pytest.raises(ProfileError, match="integrations.thing"):
         load_text(SMALL + "integrations: {thing: yes}\n")
