@@ -27,7 +27,7 @@ EVERY = timedelta(seconds=10)
 
 
 def measured(
-    metres: float, noise: float, phone: str, receiver: str, tick: int
+    metres: float, noise: float, phone: str, receiver: str, tick: int, seed: int = 0
 ) -> float:
     """A true distance as Bluetooth would have it.
 
@@ -42,9 +42,10 @@ def measured(
         phone: The phone's address.
         receiver: The receiver's address.
         tick: Which measurement this is.
+        seed: The history's seed; another gives other errors.
     """
-    shared = random.Random(f"{phone}:{tick}").gauss(0, 1)
-    own = random.Random(f"{phone}:{receiver}:{tick}").gauss(0, 1)
+    shared = random.Random(f"{seed}:{phone}:{tick}").gauss(0, 1)
+    own = random.Random(f"{seed}:{phone}:{receiver}:{tick}").gauss(0, 1)
     return metres * math.exp(noise * (shared + own) / math.sqrt(2))
 
 
@@ -122,6 +123,7 @@ class ReceiverDistance(PhoneEntity, SensorEntity):
                 self._phone["address"],
                 receiver,
                 tick,
+                self._house["seed"],
             ),
             3,
         )

@@ -9,6 +9,7 @@ phone tracked. Both it and the ``bluetooth`` it needs are the harness's own
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterable
 import hashlib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -21,6 +22,7 @@ from . import BuildContext, Configured, Plugin, PluginError
 from .devices import link_integration
 
 if TYPE_CHECKING:
+    from ..household import Person
     from ..instance import Instance
 
 INTEGRATIONS = Path(__file__).resolve().parents[1] / "integration"
@@ -32,6 +34,9 @@ PER_ROOM = 4.0
 
 #: How many rooms away two rooms count as when nothing says how they join.
 UNJOINED = 3
+
+#: What "Restart in safe mode" leaves for Home Assistant's next start.
+SAFE_MODE = "safe-mode"
 
 DEFAULT_NOISE = 0.4
 
@@ -66,7 +71,7 @@ def rooms_apart(profile: Profile, start: str, end: str) -> int:
     return UNJOINED
 
 
-def describe(profile: Profile, noise: float) -> dict[str, Any]:
+def describe(profile: Profile, noise: float, seed: int = 0) -> dict[str, Any]:
     """The stand-in's config entry data for a house."""
     assert profile.household is not None
     receivers = [
@@ -100,6 +105,7 @@ def describe(profile: Profile, noise: float) -> dict[str, Any]:
             for area in profile.areas
         },
         "noise": noise,
+        "seed": seed,
     }
 
 
@@ -143,7 +149,7 @@ class Bermuda(Plugin):
         if profile is None or profile.household is None:
             raise PluginError("bermuda needs a house with people in it")
         noise = context.options.get("bermuda_noise", DEFAULT_NOISE)
-        data = describe(profile, noise)
+        data = describe(profile, noise, context.seed)
         if not data["phones"]:
             raise PluginError("bermuda needs someone with a phone")
         self.restore_code(context.config_dir)
@@ -171,28 +177,55 @@ class Bermuda(Plugin):
         assert context.profile is not None
         path = instance.path / "configuration.yaml"
         config = yaml.safe_load(path.read_text(encoding="utf-8"))
-        slugs = {
-            person.slug: person.name
-            for person in (
-                context.profile.household.people if context.profile.household else ()
-            )
-            if person.phone
-        }
+        household = context.profile.household
+        trackers = tracker_entities(household.people if household else ())
         for person in config.get("person", []):
-            if person["id"] in slugs:
-                person["device_trackers"].append(tracker_entity(slugs[person["id"]]))
+            if person["id"] in trackers:
+                person["device_trackers"].append(trackers[person["id"]])
         _ = path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
 
     def restore_code(self, config_dir: Path) -> None:
         """Link the ``bluetooth`` it needs in place of Home Assistant's own."""
         link_integration(config_dir, INTEGRATIONS / "bluetooth")
 
+    def before_start(self, config_dir: Path) -> None:
+        """Make sure Home Assistant's own ``bluetooth`` can't be what starts.
 
-def tracker_entity(person_name: str) -> str:
-    """The entity id Home Assistant gives a phone's Bermuda tracker."""
+        It would be if the link to the stand-in no longer led anywhere (the
+        harness has moved, say), so that is made again, or in safe mode, which
+        leaves every custom integration out.
+
+        Raises:
+            PluginError: If Home Assistant would start in safe mode.
+        """
+        if (config_dir / SAFE_MODE).exists():
+            raise PluginError(
+                "in safe mode Home Assistant would use this computer's real "
+                f"Bluetooth, not the stand-in; delete {config_dir / SAFE_MODE} "
+                "to start it normally"
+            )
+        self.restore_code(config_dir)
+
+
+def tracker_entities(people: Iterable[Person]) -> dict[str, str]:
+    """The entity id Home Assistant gives each phone's Bermuda tracker.
+
+    By the person's id. Two people of one name are told apart by a number, in
+    the order their phones are added.
+    """
     from homeassistant.util import slugify  # noqa: PLC0415
 
-    return f"device_tracker.{slugify(f"{person_name}'s Phone Bermuda Tracker")}"
+    found: dict[str, str] = {}
+    for person in people:
+        if not person.phone:
+            continue
+        first = f"device_tracker.{slugify(f"{person.name}'s Phone Bermuda Tracker")}"
+        entity, number = first, 1
+        while entity in found.values():
+            number += 1
+            entity = f"{first}_{number}"
+        found[person.slug] = entity
+    return found
 
 
 #: The plugin ``--with bermuda`` loads.

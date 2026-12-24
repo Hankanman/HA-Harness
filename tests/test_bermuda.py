@@ -10,17 +10,24 @@ import statistics
 from types import SimpleNamespace
 from typing import Any
 
+from freezegun import freeze_time
 import pytest
 import yaml
 
 from harness import mock_config, sources
 from harness.house.loader import load_text
-from harness.instance import Instance
+from harness.instance import Instance, process
 from harness.integration.bermuda.device_tracker import PhoneTracker
 from harness.integration.bermuda.entity import tracked
 from harness.integration.bermuda.sensor import AreaSensor, ReceiverDistance, measured
 from harness.plugins import BuildContext, PluginError
-from harness.plugins.bermuda import address, describe, plugin, rooms_apart
+from harness.plugins.bermuda import (
+    address,
+    describe,
+    plugin,
+    rooms_apart,
+    tracker_entities,
+)
 
 HOUSE = """
 name: tiny
@@ -127,6 +134,33 @@ def test_the_error_is_log_normal_and_partly_shared() -> None:
     assert measured(5, 0, "p", "a", 7) == 5
 
 
+def test_another_seed_gives_other_errors() -> None:
+    def distance(seed: int) -> float | None:
+        entry = _entry()
+        entry.data = describe(load_text(HOUSE), 0.4, seed)
+        receiver = entry.data["receivers"][0]
+        sensor = ReceiverDistance(entry, entry.data["phones"][0], receiver, raw=False)
+        return _in(sensor, "Hall").native_value
+
+    with freeze_time("2026-12-01 12:00:00"):
+        assert distance(1) == distance(1) != distance(2)
+
+
+def test_two_people_of_one_name_have_their_own_trackers() -> None:
+    house = load_text(
+        HOUSE
+        + "  - {id: ann_b, name: Ann, bedroom: bedroom, role: home_worker}\n"
+        + "  - {id: kid, name: Ann, bedroom: bedroom, role: home_worker, phone: false}\n"
+        + "  - {id: sean, name: Seán O'Brien, bedroom: bedroom, role: home_worker}\n"
+    )
+    assert house.household is not None
+    assert tracker_entities(house.household.people) == {
+        "ann": "device_tracker.ann_s_phone_bermuda_tracker",
+        "ann_b": "device_tracker.ann_s_phone_bermuda_tracker_2",
+        "sean": "device_tracker.sean_o_brien_s_phone_bermuda_tracker",
+    }
+
+
 def test_only_the_chosen_devices_are_tracked() -> None:
     assert len(tracked(_entry())) == 1
     assert tracked(_entry(configured_devices=[])) == []
@@ -154,7 +188,17 @@ def test_a_house_with_nobody_to_track_is_refused(
         plugin.configure(context)
 
 
-def test_an_instance_has_it_in_place_of_real_bluetooth(tmp_path: Path) -> None:
+class NotStartedError(Exception):
+    """Home Assistant would have been started here."""
+
+
+def _no_home_assistant(*_args: object, **_kwargs: object) -> None:
+    raise NotStartedError
+
+
+def test_an_instance_has_it_in_place_of_real_bluetooth(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     house = tmp_path / "tiny.yaml"
     house.write_text(HOUSE)
     code = plugin.local_path(tmp_path)
@@ -184,3 +228,16 @@ def test_an_instance_has_it_in_place_of_real_bluetooth(tmp_path: Path) -> None:
     (custom / "bluetooth").unlink()
     instance.install_code()
     assert manifest.is_file()
+
+    # As it would if the link led nowhere, which each start puts right.
+    (custom / "bluetooth").unlink()
+    (custom / "bluetooth").symlink_to(tmp_path / "gone")
+    monkeypatch.setattr(process.subprocess, "Popen", _no_home_assistant)
+    with pytest.raises(NotStartedError):
+        instance.start()
+    assert manifest.is_file()
+
+    # And in safe mode, which leaves the stand-in out.
+    (instance.path / "safe-mode").touch()
+    with pytest.raises(PluginError, match="real Bluetooth"):
+        instance.start()
