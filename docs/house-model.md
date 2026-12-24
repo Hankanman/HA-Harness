@@ -287,7 +287,10 @@ is in no recorder and no integration saw it. `harness score` leaves that time ou
 because there was nothing to answer.
 
 - The days a `chance` picks depend on the seed and the date.
-- An outage the history would begin or end in is left out.
+- An outage the history would begin in is left out, and one it would end in is cut
+  short: an instance is always up when its history is done.
+- `backfill.log` holds the warnings and errors of the whole history.
+  `home-assistant.log` starts afresh each time Home Assistant does.
 - It applies to the history only. The live simulation never stops Home Assistant, and
   nor does `--seed-db`. To restart it at an exact moment, use a
   [scenario](scenarios.md#restarts).

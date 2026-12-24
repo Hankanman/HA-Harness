@@ -8,10 +8,12 @@ integration that learns from history has to cope with. A profile's
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections import deque
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 import random
+from typing import Literal, Protocol
 from zoneinfo import ZoneInfo
 
 from .spans import Span, merge
@@ -40,11 +42,12 @@ def outages(
     time_zone: str,
     seed: str,
 ) -> list[Span]:
-    """When Home Assistant is off between two moments, in order and apart.
+    """When Home Assistant goes off between two moments, in order and apart.
 
-    One that has begun by ``start`` or isn't over by ``end`` is left out, as
-    the history has to begin and end with it on. The days drawn depend only on
-    the seed and the date, not on where the history begins.
+    One that has begun by ``start`` is left out; one that begins before
+    ``end`` is given in full, even if it isn't over by then. The days drawn
+    depend only on the seed and the date, not on where the history begins. One
+    that lies in the hour the clocks skip in spring doesn't happen.
     """
     zone = ZoneInfo(time_zone)
     found: list[Span] = []
@@ -63,4 +66,76 @@ def outages(
             if draw < each.chance and off < on:
                 found.append((off, on))
             day += timedelta(days=1)
-    return [(off, on) for off, on in merge(found) if start < off and on < end]
+    return [(off, on) for off, on in merge(found) if start < off < end]
+
+
+class Dated(Protocol):
+    """Something that happens in the house at a moment."""
+
+    @property
+    def at(self) -> datetime:
+        """When."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class Step[T: Dated]:
+    """What the replay does next.
+
+    Attributes:
+        kind: ``live`` applies a change, ``missed`` one that happens while
+            Home Assistant is off, ``down`` stops it and ``up`` starts it.
+        at: When.
+        change: The change, for the first two.
+        until: When it is to be back, for ``down``.
+    """
+
+    kind: Literal["live", "missed", "down", "up"]
+    at: datetime
+    change: T | None = None
+    until: datetime | None = None
+
+
+def steps[T: Dated](
+    changes: Iterable[T],
+    off: Iterable[Span],
+    last: datetime,
+    *,
+    down_until: datetime | None = None,
+) -> Iterator[Step[T]]:
+    """A stretch of history with its outages, step by step.
+
+    A change at the very moment it goes off or comes back is missed. If an
+    outage isn't over by ``last`` the steps end with Home Assistant down, and
+    the next stretch goes on from there.
+
+    Args:
+        changes: What happens in the house, in order.
+        off: When Home Assistant goes off in this stretch, in order and apart.
+        last: Where the stretch ends.
+        down_until: When it is to be back, if the stretch begins with it down.
+    """
+    ahead, back = deque(off), down_until
+    for change in changes:
+        while True:
+            if back is not None and change.at <= back:
+                yield Step("missed", change.at, change)
+                break
+            if back is not None:
+                yield Step("up", back)
+                back = None
+            elif ahead and ahead[0][0] <= change.at:
+                down, back = ahead.popleft()
+                yield Step("down", down, until=back)
+            else:
+                yield Step("live", change.at, change)
+                break
+    while back is None or back <= last:
+        if back is not None:
+            yield Step("up", back)
+            back = None
+        elif ahead:
+            down, back = ahead.popleft()
+            yield Step("down", down, until=back)
+        else:
+            return

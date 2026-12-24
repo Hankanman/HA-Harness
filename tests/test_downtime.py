@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 from datetime import UTC, datetime, time
+import logging
 
 import pytest
 
 from harness import backfill
-from harness.downtime import Downtime, outages
+from harness.downtime import Downtime, outages, steps
 from harness.house.loader import load_text
 from harness.profiles import ProfileError
 from homeassistant import block_async_io
@@ -47,11 +49,24 @@ def test_every_night_within_the_history() -> None:
     ]
 
 
-def test_the_history_begins_and_ends_with_it_on() -> None:
-    # Neither the night it begins in nor the one it ends in.
-    assert _off([LATE], _at(1, 2), _at(3, 2)) == [(_at(1, 23), _at(2, 5))]
+def test_the_history_begins_with_it_on() -> None:
+    # Not the night it begins in, and all of the one it ends in.
+    assert _off([LATE], _at(1, 2), _at(3, 2)) == [
+        (_at(1, 23), _at(2, 5)),
+        (_at(2, 23), _at(3, 5)),
+    ]
     assert _off([NIGHT], _at(1, 1), _at(1, 12)) == []
-    assert _off([NIGHT], _at(1), _at(1, 6, 30)) == []
+    assert _off([NIGHT], _at(1), _at(1, 1)) == []
+
+
+def test_when_the_clocks_change() -> None:
+    # Skipped from 1:00 to 2:00 on 29 March 2026, and had twice on 25 October.
+    skipped = [Downtime(time(1, 10), time(1, 50))]
+    assert len(_off(skipped, _at(28, month=3), _at(31, month=3))) == 3
+    late = [Downtime(time(1, 55), time(2, 5))]
+    assert len(_off(late, _at(28, month=3), _at(31, month=3))) == 2
+    [(off, on), *_] = _off([NIGHT], _at(24, month=10), _at(27, month=10))
+    assert (on - off).total_seconds() == 6.5 * 3600
 
 
 def test_times_are_the_houses_own() -> None:
@@ -120,4 +135,65 @@ def test_home_assistant_can_be_set_up_again_after_it_stopped() -> None:
         )
         return await asyncio.wrap_future(call)
 
-    assert asyncio.run(stop_and_go()) == 7
+    root = logging.getLogger()
+    before = list(root.handlers)
+    root.addHandler(mine := logging.NullHandler())
+    try:
+        assert asyncio.run(stop_and_go()) == 7
+        assert mine not in root.handlers
+    finally:
+        root.handlers[:] = before
+
+
+@dataclass(frozen=True)
+class Change:
+    """Something that happens."""
+
+    at: datetime
+
+
+def _steps(minutes, off, last, down_until=None):
+    """The steps as ``(kind, minute)``, given and got in minutes."""
+    found = steps(
+        [Change(_at(1, 0, m)) for m in minutes],
+        [(_at(1, 0, a), _at(1, 0, b)) for a, b in off],
+        _at(1, 0, last),
+        down_until=None if down_until is None else _at(1, 0, down_until),
+    )
+    return [(step.kind, step.at.minute) for step in found]
+
+
+def test_what_happens_while_it_is_off_is_missed_once() -> None:
+    # Those at the very start and end of it too.
+    assert _steps([5, 10, 15, 20, 25], [(10, 20)], 30) == [
+        ("live", 5),
+        ("down", 10),
+        ("missed", 10),
+        ("missed", 15),
+        ("missed", 20),
+        ("up", 20),
+        ("live", 25),
+    ]
+
+
+def test_outages_with_nothing_happening_in_or_after_them() -> None:
+    down_up = [("down", 10), ("up", 20), ("down", 30), ("up", 40)]
+    assert _steps([], [(10, 20), (30, 40)], 40) == down_up
+    assert _steps([50], [(10, 20), (30, 40)], 55) == [*down_up, ("live", 50)]
+
+
+def test_an_outage_goes_on_into_the_next_stretch() -> None:
+    """A long build's catch-up begins where it ended, perhaps during one."""
+    assert _steps([5, 25], [(20, 45)], 30) == [
+        ("live", 5),
+        ("down", 20),
+        ("missed", 25),
+    ]
+    # Still not over, over with something left to do, and over at the end.
+    assert _steps([35], [], 40, down_until=45) == [("missed", 35)]
+    assert _steps([42, 50], [], 55, down_until=45) == [
+        ("missed", 42),
+        ("up", 45),
+        ("live", 50),
+    ]
+    assert _steps([], [], 45, down_until=45) == [("up", 45)]

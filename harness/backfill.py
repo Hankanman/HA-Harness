@@ -28,17 +28,18 @@ import asyncio
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+import logging
 from pathlib import Path
 import sqlite3
 import subprocess
 import sys
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import freezegun
 import yaml
 
-from .downtime import outages
+from .downtime import outages, steps
 
 if TYPE_CHECKING:
     from .simulate import Change
@@ -143,7 +144,8 @@ def allow_another_setup() -> None:
     second time. When it stops it also marks the loop as shutting down, and
     nothing in a later one could then call into the loop from a thread: the
     recorder would quietly write no more statistics. Its own test helpers put
-    both back like this.
+    both back like this. Its log handlers go too, as it would wrap them in
+    another set, and each line would gain another prefix.
     """
     from homeassistant import block_async_io  # noqa: PLC0415
     from homeassistant.util import async_ as ha_async  # noqa: PLC0415
@@ -157,6 +159,10 @@ def allow_another_setup() -> None:
     for call in calls:
         setattr(call.object, call.function, call.original_func)
     calls.clear()
+    root = logging.getLogger()
+    for handler in list(root.handlers):
+        root.removeHandler(handler)
+        handler.close()
 
 
 def _real_seconds() -> float:
@@ -361,20 +367,11 @@ async def replay(
         f" {len(changes)} sensor changes"
     )
 
-    zone, down_seed = str(instance.meta["time_zone"]), household_seed or seed
-
-    def off_between(first: datetime, last: datetime) -> list[tuple[datetime, datetime]]:
-        """When Home Assistant is off, which the truth is told it can't grade."""
-        off = outages(
-            instance.profile.downtime, first, last, time_zone=zone, seed=down_seed
-        )
-        for down, back in off:
-            truth.gap(down, back)
-        return off
-
     wall = _real_seconds()
     stops = 0
     restarts = 0
+    # While it is off: since when, until when, and what its helpers are to say.
+    down = cast("tuple[datetime, datetime, dict[str, str]] | None", None)
     _use_instance_code(config_dir)
     with (
         _batched_commits(config_dir),
@@ -413,61 +410,73 @@ async def replay(
             reported = _real_seconds()
             next_drain = start + DRAIN_EVERY
 
-            async def restart(
-                down: datetime, back: datetime, missed: list[Change]
-            ) -> None:
-                """Stop, let ``missed`` happen unseen, and start again after it."""
-                nonlocal hass, stops, restarts
-                stops += await _advance_to(hass, frozen, down)
-                await _drain_recorder(hass, frozen)
-                helpers = mock_config.helper_states(
-                    (state.entity_id, state.state) for state in hass.states.async_all()
-                )
-                await hass.async_stop()
-                allow_another_setup()
-                helpers |= {
-                    change.knob: change.state
-                    for change in missed
-                    if not change.knob.startswith("input_button.")
-                }
-                frozen.move_to(back)
+            async def come_back(at: datetime) -> None:
+                """Start again, with the house as it has become meanwhile."""
+                nonlocal hass, down, restarts
+                assert down is not None
+                since, _, helpers = down
+                frozen.move_to(at)
                 with mock_config.starting_with(config_dir, helpers):
                     hass = await boot()
+                    down = None
                     await started(hass)
+                # Told last, as a later stretch's truth covers it again.
+                truth.gap(since, at)
                 restarts += 1
 
             async def live(
                 lived: list[Change], first: datetime, last: datetime
             ) -> None:
                 """Apply ``lived`` through the clock, ``first`` to ``last``."""
-                nonlocal stops, reported, next_drain
-                off = off_between(first, last)
-                unseen_until: datetime | None = None
-                for index, change in enumerate(lived):
-                    while off and off[0][0] <= change.at:
-                        down, back = off.pop(0)
-                        missed = [c for c in lived[index:] if c.at <= back]
-                        await restart(down, back, missed)
-                        unseen_until = back
-                    if unseen_until is not None and change.at <= unseen_until:
-                        continue
-                    stops += await _advance_to(hass, frozen, change.at)
-                    if change.at >= next_drain:
+                nonlocal stops, reported, next_drain, down
+                off = outages(
+                    instance.profile.downtime,
+                    first,
+                    last,
+                    time_zone=str(instance.meta["time_zone"]),
+                    seed=household_seed or seed,
+                )
+                done = 0
+                for step in steps(
+                    lived, off, last, down_until=down[1] if down else None
+                ):
+                    change = step.change
+                    done += change is not None
+                    if step.kind == "down":
+                        assert step.until is not None
+                        stops += await _advance_to(hass, frozen, step.at)
                         await _drain_recorder(hass, frozen)
-                        next_drain = change.at + DRAIN_EVERY
-                    await _apply(hass, change.knob, change.state)
+                        helpers = mock_config.helper_states(
+                            (state.entity_id, state.state)
+                            for state in hass.states.async_all()
+                        )
+                        await hass.async_stop()
+                        allow_another_setup()
+                        down = (step.at, step.until, helpers)
+                    elif step.kind == "up":
+                        await come_back(step.at)
+                    elif step.kind == "missed":
+                        assert change is not None
+                        assert down is not None
+                        # A press nobody hears leaves nothing behind.
+                        if not change.knob.startswith("input_button."):
+                            down[2][change.knob] = change.state
+                    else:
+                        assert change is not None
+                        stops += await _advance_to(hass, frozen, change.at)
+                        if change.at >= next_drain:
+                            await _drain_recorder(hass, frozen)
+                            next_drain = change.at + DRAIN_EVERY
+                        await _apply(hass, change.knob, change.state)
                     if _real_seconds() - reported >= _REPORT_EVERY:
                         reported = _real_seconds()
-                        done = (change.at - first) / (last - first)
+                        share = (step.at - first) / (last - first)
                         log(
-                            f"  {done:5.1%}  "
-                            f"{dt_util.as_local(change.at):%a %d %b %H:%M}"
-                            f"  {index + 1}/{len(lived)} changes"
+                            f"  {share:5.1%}  "
+                            f"{dt_util.as_local(step.at):%a %d %b %H:%M}"
+                            f"  {done}/{len(lived)} changes"
                             f"  {_real_seconds() - wall:.0f}s"
                         )
-                # What is left is after the last change.
-                for down, back in off:
-                    await restart(down, back, [])
 
             await live(changes, start, end)
             # The real present moved on while that ran, perhaps by hours for a
@@ -503,9 +512,14 @@ async def replay(
                 log(
                     f"backfill: catching up the {took} it took, {len(more)} sensor changes"
                 )
-                await live(more, first, last)
+                # Just before, for an outage that begins right there.
+                await live(more, first - timedelta(microseconds=1), last)
                 changes += more
                 lived_to = last
+            if down is not None:
+                # The history ends in an outage: cut it short.
+                now = freezegun.api.real_datetime.now(dt_util.UTC)
+                await come_back(end if until is not None else now)
             # Catch up to the real present, which moved on while this ran
             # (not when told where to end).
             while until is None and (
@@ -518,7 +532,8 @@ async def replay(
             # time limit.
             await _drain_recorder(hass, frozen)
         finally:
-            await hass.async_stop()
+            if down is None:
+                await hass.async_stop()
     log(
         f"backfill: done in {_real_seconds() - wall:.0f}s ({stops} clock stops"
         + (f", Home Assistant off {restarts} times" if restarts else "")
