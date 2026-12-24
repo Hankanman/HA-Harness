@@ -55,6 +55,7 @@ if TYPE_CHECKING:
 BUNDLED: dict[str, str] = {
     "aod": "harness.plugins.aod:plugin",
     "backfill": "harness.plugins.backfill:plugin",
+    "bermuda": "harness.plugins.bermuda:plugin",
     "devices": "harness.plugins.devices:plugin",
     "household": "harness.plugins.household:plugin",
 }

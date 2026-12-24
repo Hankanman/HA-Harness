@@ -26,7 +26,7 @@ A plugin can:
 Plugins are found by name, in this order, later ones replacing earlier ones of
 the same name:
 
-1. the bundled ones: `aod`, and the harness's own parts (`household`,
+1. the bundled ones: `aod`, `bermuda`, and the harness's own parts (`household`,
    `devices`, `backfill`);
 2. the `harness.plugins` entry-point group of installed packages;
 3. `[tool.harness.plugins]` in the `pyproject.toml` of the directory the
@@ -220,6 +220,33 @@ sensor in every room:
 ```bash
 harness new --with aod@latest --with path/to/custom_components/my_thing
 ```
+
+## The bundled `bermuda` plugin
+
+```bash
+harness new --with aod --with bermuda
+```
+
+A stand-in for [Bermuda BLE Trilateration](https://github.com/agittins/bermuda), for an
+integration that reads which room each phone is in. It has Bermuda's domain, unique ids,
+names and attributes (checked against v0.8.7), and needs no Bluetooth: a `bluetooth` of
+the harness's own takes the place of Home Assistant's in the instance, so the computer's
+real adapter is never used.
+
+- **Receivers.** One in every room, each a device of the `bluetooth` integration.
+- **Phones.** One device per resident with a phone, with an Area sensor and a tracker,
+  which their `person` uses too. The room is that of their `sensor.<id>_area`
+  ([what it gets wrong](house-model.md#the-households-devices)), so it lags and slips
+  next door in the same way.
+- **Distances.** From each phone to each receiver, disabled until you enable them, as
+  Bermuda's are. They are measured every ten seconds: 2 m in the same room and 4 m more
+  for each doorway between. `--bermuda-noise` sets the spread of the error (0.4 by
+  default, 0 for exact), half of it shared by every receiver. A phone in no known room
+  has no distances.
+- **Options.** Configure, then Select devices, chooses the phones tracked.
+
+It leaves out Bermuda's floor, nearest-receiver and diagnostic sensors. Two receivers
+sharing an address, a receiver going quiet, and a phone left behind are not covered yet.
 
 ## The harness's parts
 

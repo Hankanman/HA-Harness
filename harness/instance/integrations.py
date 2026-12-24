@@ -75,6 +75,8 @@ class Installed(Running):
                 raise InstanceError(f"{name}: {err}") from err
             self.meta["integrations"][name]["version"] = version
             sources.record_checkout(self.meta["integrations"][name])
+        for plugin, _notes in self.plugins():
+            plugin.restore_code(self.path)
         self.save()
 
     def wait_until_ready(self) -> dict[str, str]:

@@ -32,13 +32,19 @@ def link_devices(path: Path) -> None:
     target = path / "custom_components"
     if target.is_symlink() or target.is_file():
         target.unlink()
+    link_integration(path, DEVICES_INTEGRATION)
+
+
+def link_integration(path: Path, integration: Path) -> None:
+    """Link one of the harness's own integrations into an instance."""
+    target = path / "custom_components"
     target.mkdir(exist_ok=True)
-    link = target / mock_config.DEVICES_DOMAIN
+    link = target / integration.name
     if link.is_symlink() or link.is_file():
         link.unlink()
     elif link.exists():
         shutil.rmtree(link)
-    link.symlink_to(DEVICES_INTEGRATION, target_is_directory=True)
+    link.symlink_to(integration, target_is_directory=True)
 
 
 class Devices(Plugin):
