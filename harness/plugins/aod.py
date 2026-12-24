@@ -32,7 +32,7 @@ from typing import Any
 from .. import mock_config, storage
 from ..profiles import AreaSpec, Profile, area_entities, shared_entities
 from ..timeline import VACATION_SENSOR
-from . import BuildContext, Configured, Plugin, PluginError
+from . import BuildContext, Configured, Plugin, PluginError, aod_tracker
 
 DOMAIN = "area_occupancy"
 TITLE = "Area Occupancy Detection"
@@ -320,6 +320,10 @@ class AodPlugin(Plugin):
     title = TITLE
     github = "Hankanman/Area-Occupancy-Detection"
     release_asset = "area_occupancy.zip"
+
+    def add_commands(self, subparsers: Any, available: Mapping[str, Plugin]) -> None:
+        """Add ``aod``, to read its room tracker."""
+        aod_tracker.add_commands(subparsers)
 
     def configure(self, context: BuildContext) -> Configured:
         """Seed the entry at the version the installed code writes.

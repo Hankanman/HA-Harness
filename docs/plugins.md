@@ -190,6 +190,30 @@ versions 20 and 21 (releases from 2026.11 on); it refuses others rather than
 half-configure them. Each area's `binary_sensor.<area>_occupancy_status` is
 what `score` grades.
 
+### Reading its room tracker
+
+```bash
+harness aod tracker --name dev                     # is it in charge yet, and of what
+harness aod emissions --name dev --area lounge     # what it has learned
+harness aod emissions --name dev --json > before.json
+harness aod diff before.json after.json            # what a change did to it
+```
+
+- **`tracker`** shows, for each area, whether the room tracker is engaged and why not,
+  its thresholds, and which kind it took each sensor for and why. It reads the
+  integration's diagnostics, so the instance has to be running.
+- **`emissions`** shows how often it has learned each sensor is on: in each state of
+  the room, by day or night, and by what the sensor said a moment before. The
+  diagnostics don't have these, so they come from its private store, which works on a
+  stopped instance and can lag a running one. A release that stores them differently is
+  refused rather than misread.
+- **`diff`** compares two files saved with `--json` by the same command, from any two
+  instances. It leaves out numbers that moved by less than `--min-change` (0.005).
+
+`--name`, `--dir`, `--area` and `--json` work on both of the first two.
+
+### Beside your own integration
+
 Installed next to your own integration, it gives a house with an occupancy
 sensor in every room:
 
