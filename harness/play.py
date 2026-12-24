@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 import time
+from typing import Any
 
 from . import score
 from .client import ApiError, Client
@@ -339,6 +340,18 @@ def results(
         peak = _peak(recorded.get(room.peak, []), played) if room.peak else None
         found.append(RoomResult(room, entity, before, tuple(changes), grade, peak))
     return found
+
+
+def result_json(result: RoomResult) -> dict[str, Any]:
+    """What the integration said in one room, for a record to be read later."""
+    peak = result.peak
+    return {
+        "area": result.script.area.name,
+        "entity": result.entity,
+        "before": result.before,
+        "changes": [{"at": round(at, 3), "state": s} for at, s in result.changes],
+        "peak": peak and {"value": peak[0], "at": round(peak[1], 3)},
+    }
 
 
 def format_results(found: Sequence[RoomResult]) -> str:

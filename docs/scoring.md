@@ -120,6 +120,9 @@ that is edited part-way through gives seeds that ran different code. `compare`
 warns when the checkout's commit changes, but can't see a second edit to files
 that already had uncommitted changes.
 
+To compare them over one fixed situation instead of days drawn at random, give it
+a [scenario](scenarios.md#comparing-versions-over-it) with `--scenario FILE`.
+
 ### By hand
 
 To look into two instances yourself, build each with the same `--seed` and
