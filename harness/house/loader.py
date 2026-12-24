@@ -631,7 +631,8 @@ def _check_shares(areas: Mapping[str, AreaSpec]) -> None:
             channel, _, index = sensor.rpartition("_")
             owner = areas.get(slug)
             count = owner.channels.get(channel, 0) if owner else 0
-            if not index.isdecimal() or not 1 <= int(index) <= count:
+            # Not ``int(index)``: motion_01 would be a second way to write motion_1.
+            if index not in map(str, range(1, count + 1)):
                 raise ProfileError(
                     f"{where}: the house has no sensor {shared!r} (write "
                     "room.kind_number, like kitchen.motion_1)"

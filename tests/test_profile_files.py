@@ -564,6 +564,8 @@ def test_what_a_house_asks_of_an_integration_is_a_mapping() -> None:
     [
         ("[hall.motion_1]", "no sensor 'hall.motion_1'"),
         ("[bath.motion_2]", "no sensor 'bath.motion_2'"),
+        ("[bath.motion_0]", "no sensor 'bath.motion_0'"),
+        ("[bath.motion_1, bath.motion_01]", "no sensor 'bath.motion_01'"),
         ("[bath.motion]", "no sensor 'bath.motion'"),
         ("[motion_1]", "no sensor 'motion_1'"),
         ("[den.motion_1]", "the room's own already"),
