@@ -11,7 +11,7 @@ Run it with ``harness compare aod@ref:main aod@ref:next``.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from importlib import metadata
 from pathlib import Path
@@ -35,10 +35,14 @@ METRICS = (
     ("recall", "recall", SHARE),
     ("precision", "precision", SHARE),
     ("false_clears_per_day", "false clears/day", NUMBER),
+    ("changes_per_day", "on/off changes/day", NUMBER),
+    ("missed_minutes", "minutes missed", NUMBER),
+    ("false_minutes", "minutes falsely on", NUMBER),
     ("phantom_hours", "phantom hours", NUMBER),
     ("clear_lag_median", "clear lag, median", SECONDS),
     ("clear_lag_p90", "clear lag, p90", SECONDS),
     ("detect_lag_median", "detect lag, median", SECONDS),
+    ("detect_lag_p90", "detect lag, p90", SECONDS),
 )
 
 
@@ -322,7 +326,7 @@ def to_record(plan: Plan, versions: Sequence[Version], command: str) -> dict[str
                     {
                         "seed": seed,
                         ALL_AREAS.replace(" ", "_"): score.house_totals(scores),
-                        "areas": [asdict(area) for area in scores],
+                        "areas": [area.to_json() for area in scores],
                     }
                     for seed, scores in version.runs.items()
                 ],

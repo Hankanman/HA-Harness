@@ -57,14 +57,24 @@ writes were lost), `score` warns that it is holding each area's last state.
 | `detect` | Median time to come on after someone walked into an empty room it showed as empty, counting only an `on` during that visit (0 if it came on at that moment). A room it already showed occupied, or one it only noticed after they left, adds no sample; over two hours is left out. |
 
 The `all areas` row weights `acc` by hours, adds up `phantom h`, and gives
-`clears/d` for the house as a whole.
+`clears/d` for the house as a whole. Its `recall` and `prec` are of all the
+areas' time together, and its lags are over every visit in the house, so a busy
+room counts for more than one nobody uses.
 
 `--json` prints one object per area with `area`, `hours`, `occupied_hours`,
 `accuracy`, `recall`, `precision` (fractions, 0 to 1, or `null` where there is
 nothing to divide by: recall for an area never occupied, precision for an
 entity that never said occupied, shown as `-` in the table), `false_clears`,
 `false_clears_per_day`, `phantom_hours`, and `clear_lag_median`,
-`clear_lag_p90` and `detect_lag_median` (seconds, or `null`).
+`clear_lag_p90`, `detect_lag_median` and `detect_lag_p90` (seconds, or `null`).
+It also has three the table has no room for, which [`compare`](#comparing-two-versions)
+shows:
+
+| Key | Meaning |
+| --- | --- |
+| `missed_minutes` | Minutes someone was there and it didn't say so. |
+| `false_minutes` | Minutes it said occupied with nobody there, clear lag included. |
+| `changes_per_day` | Times a day it went on or off. |
 
 ## Comparing two versions
 

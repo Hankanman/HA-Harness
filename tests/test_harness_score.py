@@ -55,6 +55,31 @@ class TestScoreArea:
         assert result.clear_lag_median == 240.0
         # The four minutes of clear lag are not phantom time.
         assert result.phantom_hours == pytest.approx(20 / 60, abs=0.01)
+        assert result.missed_minutes == 7.0  # late, and the dropout
+        assert result.false_minutes == 24.0  # the clear lag and the phantom
+        assert result.changes_per_day == 6 * 6  # three times on, and off, in 4 h
+
+    def test_the_edges_of_the_scored_time_are_not_changes(self) -> None:
+        # On throughout, but unavailable in the middle: it never changed.
+        status = [_span(0, 30), _span(40, 60)]
+        result = score.score_area("Hall", [], status, status)
+        assert result.changes_per_day == 0.0
+
+    def test_the_house_pools_time_and_visits_not_averages(self) -> None:
+        # A busy room it always catches, and a five-minute visit it misses.
+        scored = [_span(0, 240)]
+        busy = [_span(10, 60), _span(100, 145)]
+        said = [_span(11, 62), _span(103, 149)]
+        scores = [
+            score.score_area("Lounge", busy, said, scored),
+            score.score_area("Hall", [_span(10, 15)], [], scored),
+        ]
+        house = score.house_totals(scores)
+        assert house["recall"] == pytest.approx(91 / 100)  # not (0.96 + 0) / 2
+        assert house["precision"] == pytest.approx(91 / 97)
+        assert house["missed_minutes"] == pytest.approx(9)
+        assert house["clear_lag_median"] == 180.0
+        assert house["detect_lag_p90"] == 180.0
 
     def test_a_flicker_is_not_a_clear(self) -> None:
         truth = [_span(10, 70)]

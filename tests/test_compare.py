@@ -43,6 +43,18 @@ def _score(accuracy: float, lag: float | None = 60.0, area: str = "Kitchen"):
         clear_lag_median=lag,
         clear_lag_p90=lag,
         detect_lag_median=None,
+        detect_lag_p90=None,
+        missed_minutes=36.0,
+        false_minutes=81.0,
+        changes_per_day=8.0,
+        tally=score.Tally(
+            occupied=21600.0,
+            said=24300.0,
+            both=19440.0,
+            changes=8,
+            clear_lags=() if lag is None else (lag,),
+            detect_lags=(),
+        ),
     )
 
 
@@ -115,11 +127,21 @@ class TestReport:
         assert record["versions"][0]["runs"][0]["all_areas"]["accuracy"] == 0.5
 
     def test_house_totals_are_the_score_tables(self) -> None:
-        scores = [_score(0.5), _score(0.7, area="Hall")]
-        assert score.house_totals(scores) == pytest.approx(
-            {"accuracy": 0.6, "false_clears_per_day": 4.0, "phantom_hours": 1.0}
-        )
+        scores = [_score(0.5, 60), _score(0.7, 120, area="Hall")]
+        house = score.house_totals(scores)
+        assert house["accuracy"] == pytest.approx(0.6)
+        assert house["false_clears_per_day"] == 4.0
+        assert house["phantom_hours"] == 1.0
+        assert house["clear_lag_median"] == 90.0
+        assert house["detect_lag_median"] is None
+        assert "1.5m" in score.format_scores(scores).splitlines()[-1]
         assert score.house_totals([]) == {}
+
+    def test_the_tally_stays_out_of_the_json(self) -> None:
+        a = _version("a", {1: [_score(0.5)]})
+        record = compare.to_record(_plan(), [a, a], "harness x")
+        assert "tally" not in record["versions"][0]["runs"][0]["areas"][0]
+        assert "tally" not in score.scores_json([_score(0.5)])
 
 
 @pytest.fixture
