@@ -116,3 +116,27 @@ a fraction of a second still counts.
   warned about.
 
 The instance is deleted afterwards unless you pass `--keep`.
+
+## Comparing versions over it
+
+```bash
+harness compare aod@ref:main aod@ref:next --scenario stuck.yaml --seeds 3
+```
+
+[`compare`](scoring.md#comparing-two-versions) takes a scenario in place of days
+to score. For each seed it builds every version, has each live the `learn` days,
+and then plays the script in all of them at once, side by side. They share the
+time of day that way, which an integration's answer can depend on, and a 40
+minute script takes 40 minutes for each seed however many versions there are.
+
+You get each version's timeline as it finishes, and at the end the usual table.
+It leaves out the figures that are by the day, and has a row for the `peak`. The
+house and the days come from the file, so `--profile`, `--days`, `--score-days`,
+`--until` and `--min-visit` are refused.
+
+The script is the same for every seed. The seeds only change the days learnt
+first, so with `learn: 0` they show how much a version varies by itself.
+
+Every version waits until all of them have cleared. One that doesn't clear in
+time is warned about, and again under the table: its rooms were on before the
+script began, so its figures aren't about the script.

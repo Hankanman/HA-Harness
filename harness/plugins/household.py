@@ -9,15 +9,20 @@ and ``profiles``.
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Generator, Mapping, Sequence
+from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
+import contextlib
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 import json
 from pathlib import Path
 import shlex
 import sys
+import threading
 from typing import Any
 
 from .. import cli, compare, play, scenario, score, simulate, sources, washing
+from ..client import Client
 from ..instance import Instance
 from ..instance.base import MARKER
 from ..profiles import DEFAULT_PROFILE, PROFILES
@@ -142,36 +147,133 @@ def cmd_score(args: argparse.Namespace) -> int:
     return cli.after_command("score", args, instance)
 
 
+def _scenario_plan(args: argparse.Namespace) -> compare.Plan:
+    """What ``compare --scenario`` asks for: the file says most of it.
+
+    Raises:
+        CompareError: If an option contradicts the file.
+    """
+    given = {
+        "--profile": args.profile,
+        "--days": args.days,
+        "--score-days": args.score_days,
+        "--until": args.until,
+        "--min-visit": args.min_visit or None,
+    }
+    if extra := [name for name, value in given.items() if value is not None]:
+        raise compare.CompareError(
+            f"{', '.join(extra)}: not with --scenario, whose file says what is "
+            "lived and what is scored"
+        )
+    script = scenario.load(Path(args.scenario))
+    return compare.Plan(
+        profile=script.reference,
+        days=script.learn,
+        score_days=script.learn,
+        seeds=_seeds(args),
+        until=datetime.now(UTC),
+        time_zone=args.time_zone,
+        entity=args.entity,
+        options=vars(args) | {"days": script.learn},
+        script=script,
+        script_file=args.scenario,
+    )
+
+
+def _seeds(args: argparse.Namespace) -> tuple[int, ...]:
+    if args.seeds < 1:
+        raise compare.CompareError("--seeds must be 1 or more")
+    return tuple(range(args.seed, args.seed + args.seeds))
+
+
 def _compare_plan(args: argparse.Namespace) -> compare.Plan:
     """What ``compare``'s arguments ask for.
 
     Raises:
         CompareError: If they don't make sense together.
     """
-    if args.days < 1:
+    if args.scenario:
+        return _scenario_plan(args)
+    days = compare.DEFAULT_DAYS if args.days is None else args.days
+    if days < 1:
         raise compare.CompareError("--days must be 1 or more: there is no history")
-    score_days = args.score_days or args.days
-    if score_days > args.days:
+    score_days = args.score_days or days
+    if score_days > days:
         raise compare.CompareError(
-            f"--score-days {score_days:g} is more than the {args.days} days lived"
+            f"--score-days {score_days:g} is more than the {days} days lived"
         )
-    if args.seeds < 1:
-        raise compare.CompareError("--seeds must be 1 or more")
     now = datetime.now(UTC)
     until = args.until or now.replace(minute=0, second=0, microsecond=0)
     if until > now:
         raise compare.CompareError("--until is in the future: nothing is scored there")
     return compare.Plan(
         profile=args.profile or DEFAULT_PROFILE,
-        days=args.days,
+        days=days,
         score_days=score_days,
-        seeds=tuple(range(args.seed, args.seed + args.seeds)),
+        seeds=_seeds(args),
         until=until,
         time_zone=args.time_zone,
         min_visit_seconds=args.min_visit,
         entity=args.entity,
-        options=vars(args),
+        options=vars(args) | {"days": days},
     )
+
+
+def _live_seed(
+    plan: compare.Plan,
+    paths: Mapping[Path, compare.Version],
+    seed: int,
+    warn: Callable[[str], None],
+    *,
+    keep: bool,
+) -> list[score.Truth]:
+    """Live and score each version under one seed, one after another."""
+    lived: list[score.Truth] = []
+    for path, version in paths.items():
+        print(f"\n{version.label}, seed {seed}", flush=True)
+        with _own_instance(path, keep=keep):
+            lived.append(compare.live(path, plan, version, seed, warn))
+    return lived
+
+
+def _play_seed(
+    plan: compare.Plan,
+    script: scenario.Scenario,
+    paths: Mapping[Path, compare.Version],
+    seed: int,
+    warn: Callable[[str], None],
+    *,
+    keep: bool,
+) -> list[score.Truth]:
+    """Build each version under one seed, then play the script in all at once.
+
+    Side by side rather than in turn, because what an integration does can
+    depend on the time of day.
+    """
+    # The days end now, not when the first seed was built, so the gap before
+    # the script is only the building.
+    plan = replace(plan, until=datetime.now(UTC).replace(microsecond=0))
+    lived: list[score.Truth] = []
+    with contextlib.ExitStack() as stack:
+        stages: list[Stage] = []
+        for path, version in paths.items():
+            stack.enter_context(_own_instance(path, keep=keep))
+            print(f"\n{version.label}, seed {seed}", flush=True)
+            instance = compare.build(path, plan, version, seed, warn)
+            if script.learn:
+                lived.append(score.load_truth(path))
+            entity = compare.entity_for(plan, version.plugin)
+            stages.append(Stage(version.label, instance, entity))
+        for version, run in zip(paths.values(), play_in(stages, script), strict=True):
+            version.plays[seed] = (run.played, run.rooms)
+            version.runs[seed] = [room.score for room in run.rooms]
+            for text in run.warnings:
+                warn(f"{version.label}, seed {seed}: {text}")
+            print(
+                f"\n{version.label}, seed {seed}\n{play.format_results(run.rooms)}",
+                flush=True,
+            )
+    return lived
 
 
 def _compare(args: argparse.Namespace) -> None:
@@ -186,11 +288,11 @@ def _compare(args: argparse.Namespace) -> None:
             args.versions, cli.chosen_integrations(asked, args.available), strict=True
         )
     ]
-    warned: set[str] = set()
+    warned: dict[str, None] = {}
 
     def warn(text: str) -> None:
         if text not in warned:
-            warned.add(text)
+            warned[text] = None
             print(f"warning: {text}", file=sys.stderr)
 
     for version in versions:
@@ -200,37 +302,33 @@ def _compare(args: argparse.Namespace) -> None:
 
     # Its own names, so it never meets an instance of yours or another run.
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
-    total, done = len(plan.seeds) * len(versions), 0
-    for seed in plan.seeds:
-        lived = None
-        for number, version in enumerate(versions, 1):
-            done += 1
-            path = cli.DEFAULT_ROOT / f"compare-{stamp}-{number}-seed{seed}"
-            print(f"\n[{done}/{total}] {version.label}, seed {seed}", flush=True)
-            try:
-                truth = compare.live(path, plan, version, seed, warn)
-            except KeyboardInterrupt:
-                _discard(path)
-                raise
-            except Exception:
-                if (path / MARKER).is_file():
-                    print(f"left {path} to look into", file=sys.stderr)
-                raise
-            if not args.keep:
-                _discard(path)
-            if lived is not None and truth != lived:
-                warn(
-                    f"seed {seed}: the versions did not live the same days, so "
-                    "their difference is not only their code"
-                )
-            lived = lived or truth
+    for done, seed in enumerate(plan.seeds, 1):
+        print(f"\n[seed {done} of {len(plan.seeds)}]", flush=True)
+        paths = {
+            cli.DEFAULT_ROOT / f"compare-{stamp}-{number}-seed{seed}": version
+            for number, version in enumerate(versions, 1)
+        }
+        if plan.script is None:
+            lived = _live_seed(plan, paths, seed, warn, keep=args.keep)
+        else:
+            lived = _play_seed(plan, plan.script, paths, seed, warn, keep=args.keep)
+        if any(truth != lived[0] for truth in lived):
+            warn(
+                f"seed {seed}: the versions did not live the same days, so "
+                "their difference is not only their code"
+            )
         # After every seed, so a run that fails late still has the rest.
         if args.save:
             record = compare.to_record(plan, versions, shlex.join(sys.argv))
+            record["warnings"] = list(warned)
             _ = Path(args.save).write_text(
                 json.dumps(record, indent=2) + "\n", encoding="utf-8"
             )
-    print(f"\n{compare.format_comparison(plan, versions)}")
+    print(f"\n{compare.format_comparison(plan, versions)}", flush=True)
+    if plan.script is not None:
+        # They were first said hours ago, and can undo the whole result.
+        for text in warned:
+            print(f"warning: {text}", file=sys.stderr)
     if args.save:
         print(f"\nsaved {args.save}")
 
@@ -239,6 +337,26 @@ def _discard(path: Path) -> None:
     """Delete an instance a command made for itself, finished or not."""
     if (path / MARKER).is_file():
         Instance.load(path, building=True).destroy()
+
+
+@contextlib.contextmanager
+def _own_instance(path: Path, *, keep: bool) -> Generator[None]:
+    """Clear up an instance a command makes for itself in this block.
+
+    It goes when the block ends, unless it is to be kept, and when it is
+    interrupted. A failure leaves it, and says where.
+    """
+    try:
+        yield
+    except KeyboardInterrupt:
+        _discard(path)
+        raise
+    except Exception:
+        if (path / MARKER).is_file():
+            print(f"left {path} to look into", file=sys.stderr)
+        raise
+    if not keep:
+        _discard(path)
 
 
 def cmd_compare(args: argparse.Namespace) -> int:
@@ -273,37 +391,107 @@ def _scenario_entity(
     )
 
 
-def _play_in(
-    instance: Instance, script: scenario.Scenario, entity_for: Callable[[str], str]
-) -> tuple[list[play.RoomResult], list[str]]:
-    """Start an instance, play a scenario in it, stop it and read the results.
+@dataclass(frozen=True, slots=True)
+class Stage:
+    """An instance to play a script in, and the entity to grade per area."""
 
-    Returns:
-        Each room's result, and what to know before believing them.
+    label: str
+    instance: Instance
+    entity_for: Callable[[str], str]
+
+
+@dataclass(frozen=True, slots=True)
+class Run:
+    """How a script went on one stage, and what to know before believing it."""
+
+    played: play.Played
+    rooms: list[play.RoomResult]
+    warnings: list[str]
+
+
+def _together[T](
+    stages: Sequence[Stage], work: Callable[[Stage, Callable[[float], None]], T]
+) -> list[T]:
+    """Do the same on every stage at once; the first failure ends them all.
+
+    Args:
+        stages: Where to do it.
+        work: What to do, given the stage and how to sleep: a sleep that ends
+            when another stage fails, or on Ctrl-C.
     """
-    warnings: list[str] = []
-    with cli.stopped_on_failure(instance):
+    halt = threading.Event()
+
+    def sleep(seconds: float) -> None:
+        if halt.wait(seconds):
+            raise play.PlayError("stopped, because another version failed")
+
+    with ThreadPoolExecutor(len(stages)) as pool:
+        futures = [pool.submit(work, stage, sleep) for stage in stages]
+        try:
+            for future in wait(futures, return_when=FIRST_EXCEPTION).done:
+                _ = future.result()
+        finally:
+            halt.set()
+        return [future.result() for future in futures]
+
+
+def play_in(stages: Sequence[Stage], script: scenario.Scenario) -> list[Run]:
+    """Start the instances, play a scenario in all of them at once, and stop them."""
+    with contextlib.ExitStack() as stack:
         print("\nstarting Home Assistant, and waiting for the rooms to clear")
-        client = instance.start()
-        _ = instance.wait_until_ready()
-        instance.wait_for_running()
-        if busy := play.settle(client, script, entity_for):
+        clients: dict[str, Client] = {}
+        for stage in stages:
+            stack.enter_context(cli.stopped_on_failure(stage.instance))
+            clients[stage.label] = stage.instance.start()
+        for stage in stages:
+            _ = stage.instance.wait_until_ready()
+            stage.instance.wait_for_running()
+        uncleared = _together(
+            stages,
+            lambda stage, sleep: play.settle(
+                clients[stage.label], script, stage.entity_for, sleep=sleep
+            ),
+        )
+        for stage, busy in zip(stages, uncleared, strict=True):
+            if busy:
+                print(
+                    f"warning: {stage.label}: not clear yet: {', '.join(busy)}",
+                    file=sys.stderr,
+                )
+        print(f"\nplaying, {scenario.clock_text(script.duration)}", flush=True)
+
+        def say(line: str) -> None:
+            print(line, flush=True)
+
+        played = _together(
+            stages,
+            lambda stage, sleep: play.play(
+                clients[stage.label],
+                script,
+                # The same events everywhere, so one stage tells them.
+                log=say if stage is stages[0] else lambda _line: None,
+                sleep=sleep,
+            ),
+        )
+    runs: list[Run] = []
+    for stage, when, busy in zip(stages, played, uncleared, strict=True):
+        warnings: list[str] = []
+        if busy:
             warnings.append(
                 f"still not clear when the script began, "
                 f"{scenario.clock_text(script.settle)} after the house went still: "
                 f"{', '.join(busy)}"
             )
-            print(f"warning: {warnings[0]}", file=sys.stderr)
-        print(f"\nplaying, {scenario.clock_text(script.duration)}", flush=True)
-        played = play.play(client, script, log=lambda line: print(line, flush=True))
-    if played.latest >= 1:
-        warnings.append(
-            f"an event landed {played.latest:.1f}s late; the machine may be too "
-            "busy for this script"
-        )
-    instance.stop()  # so the recorder has written everything
-    play.write_truth(instance.path, script, played)
-    return play.results(instance.path, script, played, entity_for), warnings
+        if when.latest >= 1:
+            warnings.append(
+                f"an event landed {when.latest:.1f}s late; the machine may be too "
+                "busy for this script"
+            )
+        stage.instance.stop()  # so the recorder has written everything
+        play.write_truth(stage.instance.path, script, when)
+        rooms = play.results(stage.instance.path, script, when, stage.entity_for)
+        runs.append(Run(when, rooms, warnings))
+    return runs
 
 
 def _scenario(args: argparse.Namespace) -> None:
@@ -321,7 +509,7 @@ def _scenario(args: argparse.Namespace) -> None:
             print(f"warning: {stale}", file=sys.stderr)
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     path = cli.DEFAULT_ROOT / f"scenario-{stamp}"
-    try:
+    with _own_instance(path, keep=args.keep):
         instance = Instance.create(
             path,
             profile_name=script.reference,
@@ -333,21 +521,12 @@ def _scenario(args: argparse.Namespace) -> None:
             port=0,
             backfill=True,
         )
-        found, warnings = _play_in(instance, script, entity_for)
-    except KeyboardInterrupt:
-        _discard(path)
-        raise
-    except Exception:
-        if (path / MARKER).is_file():
-            print(f"left {path} to look into", file=sys.stderr)
-        raise
-    print(f"\n{play.format_results(found)}", flush=True)
-    for warning in warnings:
-        print(f"warning: {warning}", file=sys.stderr)
+        [run] = play_in([Stage(script.name, instance, entity_for)], script)
+        print(f"\n{play.format_results(run.rooms)}", flush=True)
+        for warning in run.warnings:
+            print(f"warning: {warning}", file=sys.stderr)
     if args.keep:
         print(f"\nkept {path}")
-    else:
-        _discard(path)
 
 
 def cmd_scenario(args: argparse.Namespace) -> int:
@@ -487,6 +666,14 @@ class Household(Plugin):
         )
         cli.add_history_arguments(
             versus, without_profile=f"the {DEFAULT_PROFILE} profile"
+        )
+        versus.set_defaults(days=None)  # to tell whether it was given
+        versus.add_argument(
+            "--scenario",
+            default=None,
+            metavar="FILE",
+            help="play this scenario file in every version at once, in real time, "
+            "and score that; the house and the days come from the file",
         )
         versus.add_argument(
             "--seeds",

@@ -5,6 +5,9 @@ Everything the versions see is a function of the seed and the date, so for
 one seed the only difference between them is their code: what is worth reading
 is the change *per seed*, and how much that varies between seeds.
 
+Given a scenario, the versions live its learning days instead and then play
+its script side by side, at the same moments of the same day.
+
 Run it with ``harness compare aod@ref:main aod@ref:next``.
 """
 
@@ -18,11 +21,16 @@ from pathlib import Path
 from statistics import fmean
 from typing import Any
 
-from . import score, sources
+from . import play, score, sources
 from .instance import Instance
+from .play import Played, RoomResult
 from .plugins import Plugin
+from .scenario import Scenario, clock_text
 from .score import AreaScore, Truth
 from .sources import Source
+
+#: Days lived without ``--days``.
+DEFAULT_DAYS = 14
 
 #: The row for the house as a whole.
 ALL_AREAS = "all areas"
@@ -45,6 +53,13 @@ METRICS = (
     ("detect_lag_p90", "detect lag, p90", SECONDS),
 )
 
+#: Left out for a scenario: a script lasts minutes, and these are by the day or
+#: the hour. Its timeline shows the changes themselves.
+DAILY = {"false_clears_per_day", "changes_per_day", "phantom_hours"}
+
+#: The highest value of the entity a scenario's room asks about.
+PEAK = "peak"
+
 
 class CompareError(RuntimeError):
     """The versions can't be compared."""
@@ -65,6 +80,9 @@ class Plan:
         min_visit_seconds: Visits shorter than this are left out.
         entity: ``--entity``, or ``None`` for each plugin's own.
         options: Every parsed option, for the plugins.
+        script: The scenario to play once the days are lived, if any. It is
+            then the only part scored.
+        script_file: Its file.
     """
 
     profile: str
@@ -76,6 +94,8 @@ class Plan:
     min_visit_seconds: float = 0.0
     entity: str | None = None
     options: dict[str, Any] = field(default_factory=dict)
+    script: Scenario | None = None
+    script_file: str | None = None
 
     @property
     def window(self) -> tuple[datetime, datetime]:
@@ -94,6 +114,8 @@ class Version:
         notes: Its ``harness.json`` notes from the first build: the version
             and, for a linked checkout, the commit.
         runs: Its scores, by seed.
+        plays: When a scenario really ran and what each room made of it, by
+            seed.
     """
 
     label: str
@@ -101,6 +123,7 @@ class Version:
     source: Source
     notes: dict[str, Any] = field(default_factory=dict)
     runs: dict[int, list[AreaScore]] = field(default_factory=dict)
+    plays: dict[int, tuple[Played, list[RoomResult]]] = field(default_factory=dict)
 
     def describe(self) -> str:
         """Its version and exactly where the code came from."""
@@ -128,25 +151,18 @@ def entity_for(plan: Plan, plugin: Plugin) -> Callable[[str], str]:
     return lambda slug: str(plugin.occupancy_entity(slug))
 
 
-def live(
+def build(
     path: Path, plan: Plan, version: Version, seed: int, warn: Callable[[str], None]
-) -> Truth:
-    """Live one version's days under one seed, and score them.
+) -> Instance:
+    """Build an instance that has lived one version's days under one seed.
 
     Args:
-        path: Where to build the instance. It is left there.
+        path: Where to build it.
         plan: What to put it through.
-        version: The version, which the scores are added to.
+        version: The version, which what was installed is noted in.
         seed: The seed.
-        warn: Told of anything that makes the scores less than they seem.
-
-    Returns:
-        What really happened, to check the versions lived the same.
-
-    Raises:
-        CompareError: If there is nothing to score.
+        warn: Told if the version's code changed since its last build.
     """
-    entity = entity_for(plan, version.plugin)
     instance = Instance.create(
         path,
         profile_name=plan.profile,
@@ -166,7 +182,29 @@ def live(
             "code; compare commits (@ref:...) instead"
         )
     version.notes = version.notes or notes
+    return instance
 
+
+def live(
+    path: Path, plan: Plan, version: Version, seed: int, warn: Callable[[str], None]
+) -> Truth:
+    """Live one version's days under one seed, and score them.
+
+    Args:
+        path: Where to build the instance. It is left there.
+        plan: What to put it through.
+        version: The version, which the scores are added to.
+        seed: The seed.
+        warn: Told of anything that makes the scores less than they seem.
+
+    Returns:
+        What really happened, to check the versions lived the same.
+
+    Raises:
+        CompareError: If there is nothing to score.
+    """
+    entity = entity_for(plan, version.plugin)
+    instance = build(path, plan, version, seed, warn)
     missing: list[str] = []
     scores = score.score_instance(
         path,
@@ -195,6 +233,14 @@ def live(
 # -- reading the results ----------------------------------------------------
 
 
+def _peak(version: Version, seed: int, area: str) -> float | None:
+    """The peak a scenario asked for in one room."""
+    for result in version.plays[seed][1] if seed in version.plays else ():
+        if result.script.area.name == area and result.peak:
+            return result.peak[0]
+    return None
+
+
 def _value(scores: Sequence[AreaScore], area: str, metric: str) -> float | None:
     """One metric of one run, for an area or the whole house."""
     if area == ALL_AREAS:
@@ -207,7 +253,12 @@ def _value(scores: Sequence[AreaScore], area: str, metric: str) -> float | None:
 
 def _values(version: Version, area: str, metric: str) -> dict[int, float]:
     """A metric by seed, without the seeds that have none (no lag to time)."""
-    found = {s: _value(scores, area, metric) for s, scores in version.runs.items()}
+    found = {
+        seed: _peak(version, seed, area)
+        if metric == PEAK
+        else _value(scores, area, metric)
+        for seed, scores in version.runs.items()
+    }
     return {seed: value for seed, value in found.items() if value is not None}
 
 
@@ -233,6 +284,21 @@ def _cell(values: Sequence[float], unit: str, *, change: bool = False) -> str:
     return mean if low == high else f"{mean} ({low} to {high})"
 
 
+def _setting(plan: Plan) -> str:
+    """The house and the time every version was put through."""
+    if plan.script is not None:
+        learnt = f"{plan.days} days learnt first, then " if plan.days else ""
+        return (
+            f"{plan.script.name}: house {plan.script.profile.name}, {learnt}"
+            f"{clock_text(plan.script.duration)} played side by side and scored"
+        )
+    start, end = plan.window
+    return (
+        f"house {plan.profile}, {plan.days} days lived, scored from "
+        f"{start:%Y-%m-%d %H:%M} to {end:%Y-%m-%d %H:%M %Z}"
+    )
+
+
 def format_comparison(plan: Plan, versions: Sequence[Version]) -> str:
     """The versions side by side, and each one's change from the first.
 
@@ -240,17 +306,13 @@ def format_comparison(plan: Plan, versions: Sequence[Version]) -> str:
     for, and only then averaged.
     """
     letters = [chr(ord("A") + index) for index in range(len(versions))]
-    start, end = plan.window
     lines = [
         f"{letter}  {version.label}: {version.describe()}"
         for letter, version in zip(letters, versions, strict=True)
     ]
     lines += [
         "",
-        (
-            f"house {plan.profile}, {plan.days} days lived, scored from "
-            f"{start:%Y-%m-%d %H:%M} to {end:%Y-%m-%d %H:%M %Z}"
-        ),
+        _setting(plan),
         (
             f"seeds {', '.join(map(str, versions[0].runs))}; each figure is the mean "
             "over the seeds (lowest to highest)"
@@ -263,10 +325,14 @@ def format_comparison(plan: Plan, versions: Sequence[Version]) -> str:
         for area in scores
     ]
     header = ["", *letters, *(f"{letter} - A" for letter in letters[1:])]
+    metrics = [
+        *(m for m in METRICS if plan.script is None or m[0] not in DAILY),
+        (PEAK, PEAK, NUMBER),
+    ]
     rows: list[list[str]] = []
     for area in (ALL_AREAS, *dict.fromkeys(names)):
         rows.append([area])
-        for metric, label, unit in METRICS:
+        for metric, label, unit in metrics:
             found = [_values(version, area, metric) for version in versions]
             if not any(found):
                 continue
@@ -296,13 +362,36 @@ def format_comparison(plan: Plan, versions: Sequence[Version]) -> str:
     return "\n".join(lines)
 
 
+def _run_record(version: Version, seed: int) -> dict[str, Any]:
+    """One version's scores under one seed, and what a script did there."""
+    scores = version.runs[seed]
+    run: dict[str, Any] = {
+        "seed": seed,
+        ALL_AREAS.replace(" ", "_"): score.house_totals(scores),
+        "areas": [area.to_json() for area in scores],
+    }
+    if seed in version.plays:
+        played, rooms = version.plays[seed]
+        run["played"] = [played.start.isoformat(), played.end.isoformat()]
+        run["rooms"] = [play.result_json(room) for room in rooms]
+    return run
+
+
 def to_record(plan: Plan, versions: Sequence[Version], command: str) -> dict[str, Any]:
     """Everything needed to read the comparison later, or run it again."""
-    start, end = plan.window
     house: dict[str, Any] = {"profile": plan.profile}
     if plan.profile.lower().endswith((".yaml", ".yml")):
         # Whoever is sent the record won't have the file.
         house["file"] = Path(plan.profile).read_text(encoding="utf-8")
+    if plan.script is None:
+        start, end = plan.window
+        setting: dict[str, Any] = {
+            "lived": [(end - timedelta(days=plan.days)).isoformat(), end.isoformat()],
+            "scored": [start.isoformat(), end.isoformat()],
+        }
+    else:
+        text = Path(plan.script_file or "").read_text(encoding="utf-8")
+        setting = {"scenario": {"name": plan.script.name, "file": text}}
     return {
         "command": command,
         "harness": metadata.version("ha-harness"),
@@ -310,8 +399,7 @@ def to_record(plan: Plan, versions: Sequence[Version], command: str) -> dict[str
         "house": house,
         "time_zone": plan.time_zone,
         "days": plan.days,
-        "lived": [(end - timedelta(days=plan.days)).isoformat(), end.isoformat()],
-        "scored": [start.isoformat(), end.isoformat()],
+        **setting,
         "min_visit_seconds": plan.min_visit_seconds,
         "seeds": list(plan.seeds),
         "versions": [
@@ -322,14 +410,7 @@ def to_record(plan: Plan, versions: Sequence[Version], command: str) -> dict[str
                 "source": version.source.to_meta(),
                 "checkout": version.notes.get("checkout"),
                 "entity": entity_for(plan, version.plugin)("{area}"),
-                "runs": [
-                    {
-                        "seed": seed,
-                        ALL_AREAS.replace(" ", "_"): score.house_totals(scores),
-                        "areas": [area.to_json() for area in scores],
-                    }
-                    for seed, scores in version.runs.items()
-                ],
+                "runs": [_run_record(version, seed) for seed in version.runs],
             }
             for version in versions
         ],

@@ -6,6 +6,8 @@ from datetime import UTC, datetime, timedelta
 import json
 from pathlib import Path
 import sqlite3
+import threading
+import time
 from types import SimpleNamespace
 from typing import Any
 
@@ -16,6 +18,7 @@ from harness.client import ApiError
 from harness.instance import Instance
 from harness.instance.base import MARKER
 from harness.mock_config import device_spec, knob_entity
+from harness.plugins import household
 from harness.profiles import CHANNELS, PROFILES
 
 HOUSE = """
@@ -32,6 +35,11 @@ rooms:
     sensors: {motion: 1}
     occupancy: {night: 0, morning: 0, day: 0, evening: 0}
 """
+
+
+NEVER = play.Played(
+    datetime(2026, 12, 1, tzinfo=UTC), datetime(2026, 12, 1, 0, 10, tzinfo=UTC), 0.0
+)
 
 
 def entity_for(slug: str) -> str:
@@ -339,7 +347,8 @@ class TestCommand:
 
         monkeypatch.setattr(Instance, "create", create)
         monkeypatch.setattr(
-            "harness.plugins.household._play_in", lambda *_: ([], ["it was late"])
+            "harness.plugins.household.play_in",
+            lambda *_: [household.Run(NEVER, [], ["it was late"])],
         )
         return made
 
@@ -379,12 +388,84 @@ class TestCommand:
         def fail(*_: Any) -> None:
             raise play.PlayError("at 0:00:01: no")
 
-        monkeypatch.setattr("harness.plugins.household._play_in", fail)
+        monkeypatch.setattr("harness.plugins.household.play_in", fail)
         load()
         options = ("--with", "household", "--entity", "binary_sensor.{area}_x")
         assert self._run(tmp_path, *options) == 2
         assert "at 0:00:01: no" in capsys.readouterr().err
         assert len(list((tmp_path / "instances").iterdir())) == 1
+
+
+class Running:
+    """An instance that is already up, as ``play_in`` handles one."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.calls: list[str] = []
+
+    def start(self) -> str:
+        self.calls.append("start")
+        return self.path.name
+
+    def wait_until_ready(self) -> None: ...
+
+    def wait_for_running(self) -> None: ...
+
+    def stop(self) -> None:
+        self.calls.append("stop")
+
+
+class TestSideBySide:
+    @pytest.fixture
+    def stages(self, tmp_path, monkeypatch) -> list[household.Stage]:
+        monkeypatch.setattr(play, "settle", lambda *_a, **_k: [])
+        monkeypatch.setattr(play, "write_truth", lambda *_: None)
+        monkeypatch.setattr(play, "results", lambda path, *_: [path.name])
+        return [
+            household.Stage(name, Running(tmp_path / name), entity_for)  # type: ignore[arg-type]
+            for name in ("a", "b")
+        ]
+
+    def test_every_version_plays_at_the_same_moment(
+        self, load, stages, monkeypatch
+    ) -> None:
+        together = threading.Barrier(2)
+
+        def played(*_a: Any, **_k: Any) -> play.Played:
+            together.wait(timeout=10)  # breaks if they take turns
+            return NEVER
+
+        monkeypatch.setattr(play, "play", played)
+        runs = household.play_in(stages, load())
+        assert [run.rooms for run in runs] == [["a"], ["b"]]
+        assert [stage.instance.calls for stage in stages] == [["start", "stop"]] * 2
+
+    def test_one_failure_ends_the_others_at_once(
+        self, load, stages, monkeypatch
+    ) -> None:
+        def played(client: str, *_a: Any, sleep: Any, **_k: Any) -> play.Played:
+            if client == "b":
+                raise play.PlayError("b broke")
+            sleep(3600)
+            return NEVER
+
+        monkeypatch.setattr(play, "play", played)
+        began = time.monotonic()
+        with pytest.raises(play.PlayError, match="b broke"):
+            household.play_in(stages, load())
+        assert time.monotonic() - began < 30
+        assert [stage.instance.calls for stage in stages] == [["start", "stop"]] * 2
+
+    def test_a_room_that_never_cleared_is_told_of_its_own_version(
+        self, load, stages, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(
+            play, "settle", lambda client, *_a, **_k: ["x"] if client == "b" else []
+        )
+        monkeypatch.setattr(play, "play", lambda *_a, **_k: NEVER)
+        a, b = household.play_in(stages, load())
+        assert a.warnings == []
+        assert "still not clear" in b.warnings[0]
 
 
 def test_the_truth_is_added_to_what_was_lived(load, tmp_path) -> None:

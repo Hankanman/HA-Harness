@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 import json
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from harness import cli, compare, score
+from harness import cli, compare, play, score
 from harness.instance.base import MARKER
-from harness.plugins import Plugin
+from harness.plugins import Plugin, household
+from harness.profiles import PROFILES
 from harness.score import AreaScore
 from harness.sources import LOCAL, Source
 
@@ -246,6 +247,97 @@ class TestCommand:
     ) -> None:
         assert cli.main(["compare", *argv]) == 2
         assert message in capsys.readouterr().err
+        assert not built
+
+
+def _played(version: compare.Version, seed: int, peak: float) -> None:
+    """Note a script of one room as played, with that peak."""
+    room = SimpleNamespace(area=AREAS[0], occupied=(), peak="sensor.p")
+    result = play.RoomResult(
+        room,  # type: ignore[arg-type]
+        "binary_sensor.kitchen_occupied",
+        "off",
+        ((3.0, "on"),),
+        _score(0.5),
+        (peak, 4.0),
+    )
+    played = play.Played(UNTIL, UNTIL + timedelta(minutes=10), 0.0)
+    version.plays[seed] = (played, [result])
+    version.runs[seed] = [result.score]
+
+
+class TestScenario:
+    @pytest.fixture
+    def script(self, project: Path) -> str:
+        (project / "s.yaml").write_text(
+            "name: stuck\nprofile: minimal\nlearn: 2\nduration: 10m\n"
+            f"rooms: {{{next(iter(PROFILES['minimal'].areas)).slug}: {{}}}}\n"
+        )
+        return "s.yaml"
+
+    @pytest.fixture
+    def built(self, monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int, int]]:
+        """Stand in for building and playing: note each build."""
+        builds: list[tuple[str, int, int]] = []
+
+        def build(path, plan, version, seed, warn):
+            del warn
+            path.mkdir(parents=True)
+            (path / MARKER).write_text(json.dumps({"building": True}))
+            builds.append((version.label, seed, plan.days))
+            version.notes = {"version": "1"} | _SOURCE
+            return SimpleNamespace(path=path)
+
+        def play_in(stages, _script):
+            runs = []
+            for stage in stages:
+                version = compare.Version(stage.label, Thing(), Source(LOCAL, "/x"))
+                _played(version, 0, 60.0 if stage.label == PATHS[0] else 90.0)
+                runs.append(household.Run(*version.plays[0], ["it was late"]))
+            return runs
+
+        monkeypatch.setattr(compare, "build", build)
+        monkeypatch.setattr(household, "play_in", play_in)
+        monkeypatch.setattr(score, "load_truth", lambda _path: score.Truth([], {}))
+        return builds
+
+    def test_the_versions_play_it_under_every_seed(
+        self, project, script, built, capsys
+    ) -> None:
+        argv = ["compare", *PATHS, *ENTITY, "--scenario", script, "--seeds", "2"]
+        assert cli.main([*argv, "--seed", "1", "--save", "out.json"]) == 0
+        assert built == [(p, s, 2) for s in (1, 2) for p in PATHS]
+        assert not list((project / "instances").iterdir())
+        out, err = capsys.readouterr()
+        peak = next(line for line in out.splitlines() if line.startswith("  peak"))
+        assert peak.split() == ["peak", "60.00", "90.00", "+30.00"]
+        assert "changes/day" not in out
+        assert "2 days learnt first" in out
+        assert "seed 2: it was late" in err.rsplit("warning: ", 1)[1]
+        record = json.loads((project / "out.json").read_text())
+        assert record["scenario"]["file"] == (project / script).read_text()
+        assert "scored" not in record
+        run = record["versions"][1]["runs"][0]
+        assert run["rooms"][0]["peak"] == {"value": 90.0, "at": 4.0}
+        assert run["played"][0] == UNTIL.isoformat()
+        assert len(record["warnings"]) == 4
+
+    @pytest.mark.parametrize(
+        "extra",
+        [
+            ("--days", "3"),
+            ("--profile", "minimal"),
+            ("--score-days", "1"),
+            ("--min-visit", "5"),
+            ("--until", "2026-01-01T00:00:00+00:00"),
+        ],
+    )
+    def test_what_the_file_says_cant_be_said_again(
+        self, script, built, capsys, extra
+    ) -> None:
+        argv = ["compare", *PATHS, *ENTITY, "--scenario", script, *extra]
+        assert cli.main(argv) == 2
+        assert f"{extra[0]}: not with --scenario" in capsys.readouterr().err
         assert not built
 
 

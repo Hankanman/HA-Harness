@@ -216,6 +216,8 @@ See [Scoring](scoring.md).
 harness compare VERSION VERSION [VERSION ...] [--profile NAME_OR_FILE] [--days N] [--score-days N]
                 [--seeds N] [--seed N] [--until TIME] [--time-zone ZONE]
                 [--entity TEMPLATE] [--min-visit S] [--save FILE] [--keep]
+harness compare VERSION VERSION [VERSION ...] --scenario FILE
+                [--seeds N] [--seed N] [--time-zone ZONE] [--entity TEMPLATE] [--save FILE] [--keep]
 ```
 
 Live the same days with two or more versions of an integration, over several
@@ -229,6 +231,7 @@ seeds, and score them side by side. A `VERSION` is anything `new --with` takes:
 | `--seeds N` | `3` | How many seeds, counting up from `--seed`. |
 | `--seed N` | `1234` | The first seed. |
 | `--until TIME` | the last full hour | When the days end. |
+| `--scenario FILE` | | Play this [scenario](scenarios.md#comparing-versions-over-it) in every version at once and score that. The house and the days come from the file. |
 | `--entity`, `--min-visit` | | As for `score`. |
 | `--save FILE` | | Write every seed's scores, and what was run, as JSON. |
 | `--keep` | | Keep the instances (`instances/compare-...`). |
