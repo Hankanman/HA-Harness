@@ -82,7 +82,7 @@ class Plan:
         options: Every parsed option, for the plugins.
         script: The scenario to play once the days are lived, if any. It is
             then the only part scored.
-        script_file: Its file.
+        script_text: Its file as it was read: it may be edited while it plays.
     """
 
     profile: str
@@ -95,7 +95,7 @@ class Plan:
     entity: str | None = None
     options: dict[str, Any] = field(default_factory=dict)
     script: Scenario | None = None
-    script_file: str | None = None
+    script_text: str = ""
 
     @property
     def window(self) -> tuple[datetime, datetime]:
@@ -390,8 +390,7 @@ def to_record(plan: Plan, versions: Sequence[Version], command: str) -> dict[str
             "scored": [start.isoformat(), end.isoformat()],
         }
     else:
-        text = Path(plan.script_file or "").read_text(encoding="utf-8")
-        setting = {"scenario": {"name": plan.script.name, "file": text}}
+        setting = {"scenario": {"name": plan.script.name, "file": plan.script_text}}
     return {
         "command": command,
         "harness": metadata.version("ha-harness"),

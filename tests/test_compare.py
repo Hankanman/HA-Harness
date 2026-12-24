@@ -178,6 +178,17 @@ class TestCommand:
         monkeypatch.setattr(compare, "live", live)
         return builds
 
+    def test_it_lives_two_weeks_unless_told(self, project, built, monkeypatch) -> None:
+        good = compare.live
+
+        def live(path, plan, version, seed, warn):
+            assert plan.days == plan.options["days"] == 14
+            return good(path, plan, version, seed, warn)
+
+        monkeypatch.setattr(compare, "live", live)
+        assert cli.main(["compare", *PATHS, *ENTITY, "--seeds", "1"]) == 0
+        assert built
+
     def test_every_version_lives_every_seed_and_nothing_is_left(
         self, project, built, capsys
     ) -> None:
@@ -251,19 +262,23 @@ class TestCommand:
 
 
 def _played(version: compare.Version, seed: int, peak: float) -> None:
-    """Note a script of one room as played, with that peak."""
-    room = SimpleNamespace(area=AREAS[0], occupied=(), peak="sensor.p")
-    result = play.RoomResult(
-        room,  # type: ignore[arg-type]
-        "binary_sensor.kitchen_occupied",
-        "off",
-        ((3.0, "on"),),
-        _score(0.5),
-        (peak, 4.0),
-    )
+    """Note a script of two rooms as played, with that peak in the first."""
+    found = []
+    for name, value in (("Kitchen", (peak, 4.0)), ("Hall", (5.0, 1.0))):
+        area = SimpleNamespace(slug=name.lower(), name=name)
+        found.append(
+            play.RoomResult(
+                SimpleNamespace(area=area, occupied=(), peak="sensor.p"),  # type: ignore[arg-type]
+                f"binary_sensor.{name.lower()}_occupied",
+                "off",
+                ((3.0, "on"),),
+                _score(0.5, area=name),
+                value,
+            )
+        )
     played = play.Played(UNTIL, UNTIL + timedelta(minutes=10), 0.0)
-    version.plays[seed] = (played, [result])
-    version.runs[seed] = [result.score]
+    version.plays[seed] = (played, found)
+    version.runs[seed] = [result.score for result in found]
 
 
 class TestScenario:
@@ -276,7 +291,14 @@ class TestScenario:
         return "s.yaml"
 
     @pytest.fixture
-    def built(self, monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int, int]]:
+    def untils(self) -> list[datetime]:
+        """When the days learnt ended, for each build."""
+        return []
+
+    @pytest.fixture
+    def built(
+        self, project: Path, untils, monkeypatch: pytest.MonkeyPatch
+    ) -> list[tuple[str, int, int]]:
         """Stand in for building and playing: note each build."""
         builds: list[tuple[str, int, int]] = []
 
@@ -285,6 +307,9 @@ class TestScenario:
             path.mkdir(parents=True)
             (path / MARKER).write_text(json.dumps({"building": True}))
             builds.append((version.label, seed, plan.days))
+            assert plan.options["days"] == plan.days
+            untils.append(plan.until)
+            (project / "s.yaml").write_text("edited: while it played")
             version.notes = {"version": "1"} | _SOURCE
             return SimpleNamespace(path=path)
 
@@ -302,25 +327,50 @@ class TestScenario:
         return builds
 
     def test_the_versions_play_it_under_every_seed(
-        self, project, script, built, capsys
+        self, project, script, built, untils, capsys
     ) -> None:
+        written = (project / script).read_text()
         argv = ["compare", *PATHS, *ENTITY, "--scenario", script, "--seeds", "2"]
         assert cli.main([*argv, "--seed", "1", "--save", "out.json"]) == 0
         assert built == [(p, s, 2) for s in (1, 2) for p in PATHS]
         assert not list((project / "instances").iterdir())
         out, err = capsys.readouterr()
-        peak = next(line for line in out.splitlines() if line.startswith("  peak"))
-        assert peak.split() == ["peak", "60.00", "90.00", "+30.00"]
+        table = out.rsplit("all areas", 1)[1].splitlines()
+        peaks = [line.split() for line in table if line.startswith("  peak")]
+        assert peaks == [
+            ["peak", "60.00", "90.00", "+30.00"],
+            ["peak", "5.00", "5.00", "+0.00"],
+        ]
         assert "changes/day" not in out
+        assert "phantom" not in out
+        assert untils[0] == untils[1] <= untils[2] == untils[3]
         assert "2 days learnt first" in out
-        assert "seed 2: it was late" in err.rsplit("warning: ", 1)[1]
+        assert err.count("seed 2: it was late") == 4  # as it plays, and at the end
         record = json.loads((project / "out.json").read_text())
-        assert record["scenario"]["file"] == (project / script).read_text()
+        assert record["scenario"]["file"] == written
         assert "scored" not in record
         run = record["versions"][1]["runs"][0]
-        assert run["rooms"][0]["peak"] == {"value": 90.0, "at": 4.0}
+        assert run["rooms"][0] == {
+            "area": "Kitchen",
+            "entity": "binary_sensor.kitchen_occupied",
+            "before": "off",
+            "changes": [{"at": 3.0, "state": "on"}],
+            "peak": {"value": 90.0, "at": 4.0},
+        }
         assert run["played"][0] == UNTIL.isoformat()
         assert len(record["warnings"]) == 4
+
+    def test_versions_that_learnt_different_days_are_warned_about(
+        self, script, built, monkeypatch, capsys
+    ) -> None:
+        lives = iter([{}, {"Kitchen": [(UNTIL, UNTIL)]}])
+        monkeypatch.setattr(
+            score, "load_truth", lambda _path: score.Truth([], next(lives))
+        )
+        argv = ["compare", *PATHS, *ENTITY, "--scenario", script, "--seeds", "1"]
+        assert cli.main(argv) == 0
+        assert built
+        assert "did not live the same days" in capsys.readouterr().err
 
     @pytest.mark.parametrize(
         "extra",

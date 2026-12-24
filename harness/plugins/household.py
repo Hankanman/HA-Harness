@@ -165,7 +165,8 @@ def _scenario_plan(args: argparse.Namespace) -> compare.Plan:
             f"{', '.join(extra)}: not with --scenario, whose file says what is "
             "lived and what is scored"
         )
-    script = scenario.load(Path(args.scenario))
+    file = Path(args.scenario)
+    script = scenario.load(file)
     return compare.Plan(
         profile=script.reference,
         days=script.learn,
@@ -176,7 +177,7 @@ def _scenario_plan(args: argparse.Namespace) -> compare.Plan:
         entity=args.entity,
         options=vars(args) | {"days": script.learn},
         script=script,
-        script_file=args.scenario,
+        script_text=file.read_text(encoding="utf-8"),
     )
 
 
@@ -428,8 +429,13 @@ def _together[T](
     with ThreadPoolExecutor(len(stages)) as pool:
         futures = [pool.submit(work, stage, sleep) for stage in stages]
         try:
-            for future in wait(futures, return_when=FIRST_EXCEPTION).done:
-                _ = future.result()
+            done = wait(futures, return_when=FIRST_EXCEPTION).done
+            for stage, future in zip(stages, futures, strict=True):
+                if future not in done or (err := future.exception()) is None:
+                    continue
+                if len(stages) == 1 or not isinstance(err, RuntimeError):
+                    raise err
+                raise play.PlayError(f"{stage.label}: {err}") from err
         finally:
             halt.set()
         return [future.result() for future in futures]

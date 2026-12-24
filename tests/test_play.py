@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from datetime import UTC, datetime, timedelta
 import json
 from pathlib import Path
@@ -374,6 +375,20 @@ class TestCommand:
         assert built[0]["profile_name"] == str(tmp_path / "tiny.yaml")
         assert bool(list((tmp_path / "instances").iterdir())) is keep
 
+    def test_ctrl_c_deletes_what_it_was_building(
+        self, load, built, tmp_path, monkeypatch
+    ) -> None:
+        def interrupted(*_: Any) -> None:
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr("harness.plugins.household.play_in", interrupted)
+        load()
+        options = ("--with", "household", "--entity", "binary_sensor.{area}_x")
+        with contextlib.suppress(KeyboardInterrupt):
+            self._run(tmp_path, *options)
+        assert built
+        assert not list((tmp_path / "instances").iterdir())
+
     def test_nothing_to_grade_is_refused_before_building(
         self, load, built, tmp_path, capsys
     ) -> None:
@@ -446,15 +461,51 @@ class TestSideBySide:
         def played(client: str, *_a: Any, sleep: Any, **_k: Any) -> play.Played:
             if client == "b":
                 raise play.PlayError("b broke")
-            sleep(3600)
+            sleep(20)
             return NEVER
 
         monkeypatch.setattr(play, "play", played)
         began = time.monotonic()
-        with pytest.raises(play.PlayError, match="b broke"):
+        with pytest.raises(play.PlayError, match="^b: b broke"):
             household.play_in(stages, load())
-        assert time.monotonic() - began < 30
+        assert time.monotonic() - began < 10
         assert [stage.instance.calls for stage in stages] == [["start", "stop"]] * 2
+
+    def test_they_settle_at_once_and_a_failure_there_ends_it_too(
+        self, load, stages, monkeypatch
+    ) -> None:
+        together = threading.Barrier(2)
+
+        def settled(client: str, *_a: Any, sleep: Any, **_k: Any) -> list[str]:
+            together.wait(timeout=10)
+            if client == "a":
+                raise ApiError("a broke")
+            sleep(20)
+            return []
+
+        monkeypatch.setattr(play, "settle", settled)
+        began = time.monotonic()
+        with pytest.raises(play.PlayError, match="^a: a broke"):
+            household.play_in(stages, load())
+        assert time.monotonic() - began < 10
+
+    def test_one_of_them_tells_the_events_and_every_truth_is_written(
+        self, load, stages, monkeypatch, capsys
+    ) -> None:
+        def played(client: str, *_a: Any, log: Any, **_k: Any) -> play.Played:
+            log(f"event in {client}")
+            return play.Played(NEVER.start, NEVER.end, 2.0 if client == "b" else 0.0)
+
+        written: list[str] = []
+        monkeypatch.setattr(play, "play", played)
+        monkeypatch.setattr(
+            play, "write_truth", lambda path, *_: written.append(path.name)
+        )
+        a, b = household.play_in(stages, load())
+        assert capsys.readouterr().out.count("event in") == 1
+        assert written == ["a", "b"]
+        assert a.warnings == []
+        assert "2.0s late" in b.warnings[0]
 
     def test_a_room_that_never_cleared_is_told_of_its_own_version(
         self, load, stages, monkeypatch

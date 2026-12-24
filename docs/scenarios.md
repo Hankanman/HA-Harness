@@ -129,8 +129,8 @@ and then plays the script in all of them at once, side by side. They share the
 time of day that way, which an integration's answer can depend on, and a 40
 minute script takes 40 minutes for each seed however many versions there are.
 
-You get each version's timeline as it finishes, and at the end the usual table.
-It leaves out the figures that are by the day, and has a row for the `peak`. The
+You get every version's timeline once a seed has played, and at the end the usual
+table. It leaves out the figures that are by the day, and has a row for the `peak`. The
 house and the days come from the file, so `--profile`, `--days`, `--score-days`,
 `--until` and `--min-visit` are refused.
 
