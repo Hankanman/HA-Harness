@@ -236,6 +236,15 @@ seeds, and score them side by side. A `VERSION` is anything `new --with` takes:
 Plugins' options for `new` work here too. If a build fails, its instance is left
 to look into. See [Comparing two versions](scoring.md#comparing-two-versions).
 
+## `scenario`
+
+```bash
+harness scenario FILE
+```
+
+Check a [scenario file](scenarios.md) and print it as a timeline. Exits with
+status 2 if it can't be used.
+
 ## `snapshot`
 
 ```bash

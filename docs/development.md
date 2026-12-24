@@ -64,6 +64,7 @@ backfill.py     living the history through Home Assistant on a fast clock
 simulate.py     the live simulation, a day at a time
 score.py        the truth file and grading; washing.py for showers and baths
 compare.py      versions side by side over the same days and seeds
+scenario.py     scenario files: reading and checking them
 snapshots.py    snapshot and restore
 sources.py      where an integration's code comes from (--with ...@source)
 mock_config.py  configuration.yaml and the harness_devices entry

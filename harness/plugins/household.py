@@ -2,8 +2,8 @@
 
 Asking for a profile (``new --profile``), or for anything that needs a
 lived-in house, installs this and the mock devices it moves. Its commands are
-the ones that need a house: ``simulate``, ``score``, ``compare`` and
-``profiles``.
+the ones that need a house: ``simulate``, ``score``, ``compare``, ``scenario``
+and ``profiles``.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ import shlex
 import sys
 from typing import Any
 
-from .. import cli, compare, score, simulate, sources, washing
+from .. import cli, compare, scenario, score, simulate, sources, washing
 from ..instance import Instance
 from ..instance.base import MARKER
 from ..profiles import DEFAULT_PROFILE, PROFILES
@@ -251,6 +251,12 @@ def cmd_compare(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_scenario(args: argparse.Namespace) -> int:
+    """Check a scenario file, and show what it would do."""
+    print(scenario.describe(scenario.load(Path(args.file))))
+    return 0
+
+
 def cmd_simulate(args: argparse.Namespace) -> int:
     """Drive a running instance's sensors in real time."""
     instance = Instance.load(cli.instance_path(args))
@@ -301,7 +307,7 @@ class Household(Plugin):
     requires = ("devices",)
 
     def add_commands(self, subparsers: Any, available: Mapping[str, Plugin]) -> None:
-        """Add ``simulate``, ``score``, ``compare`` and ``profiles``."""
+        """Add ``simulate``, ``score``, ``compare``, ``scenario`` and ``profiles``."""
         sim = subparsers.add_parser(
             "simulate",
             help="drive a running instance's sensors in real time, following each "
@@ -418,6 +424,14 @@ class Household(Plugin):
         for plugin in available.values():
             plugin.add_build_arguments(versus)
         versus.set_defaults(func=cmd_compare)
+
+        script = subparsers.add_parser(
+            "scenario",
+            help="check a scenario file (what each sensor does, and who is really "
+            "there) and show it as a timeline",
+        )
+        script.add_argument("file", metavar="FILE", help="the scenario's .yaml file")
+        script.set_defaults(func=cmd_scenario)
 
         profiles = subparsers.add_parser("profiles", help="list the available profiles")
         profiles.set_defaults(func=cmd_profiles)
