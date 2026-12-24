@@ -87,6 +87,14 @@ and then averaged. A change that keeps its sign across the seeds says far more
 than one that doesn't: seeds usually differ from each other by more than the
 versions do.
 
+Very small changes may be no change at all. The sensors do exactly the same
+thing for each version, but an integration with timers of its own needn't repeat
+itself to the second. To see how much one varies by itself, compare a commit
+with itself under two names (`aod@ref:next` and `aod@ref:<its hash>`): one run of
+Area Occupancy Detection moved lags by up to 9 seconds and shares by up to 0.1
+points. A near miss can also tip over a threshold, so don't read much into one
+seed.
+
 `--score-days N` scores only the last `N` days and leaves the ones before for
 the integration to learn from. Without it everything is scored, the days before
 it had learned anything included.
