@@ -108,6 +108,7 @@ is: `people[0].routine[2].stays[1].room: no room 'attic'`.
 | `visitors` | | People who come and go: a cleaner, a dog walker. |
 | `pets` | | Animals. |
 | `integrations` | | What the house asks of an integration, by its plugin's name. See [For an integration](#for-an-integration). |
+| `downtime` | | When the house's Home Assistant is off, day by day. See [Downtime](house-model.md#downtime). |
 
 A house with no `people` is an empty house whose rooms are occupied at random
 (as `minimal` is): every room then needs an `occupancy`. Visitors and pets need

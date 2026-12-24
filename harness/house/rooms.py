@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from ..downtime import Downtime
 from ..household import Household
 from .channels import CHANNELS, ChannelSpec, Fault, with_hold
 
@@ -241,6 +242,7 @@ class Profile:
             chain per area.
         integrations: What the house asks of an integration installed in it,
             by its plugin's name. Only that plugin knows what it means.
+        downtime: When its Home Assistant is off, day by day.
     """
 
     name: str
@@ -250,6 +252,7 @@ class Profile:
     integrations: Mapping[str, Mapping[str, Any]] = field(
         default_factory=dict[str, Mapping[str, Any]]
     )
+    downtime: tuple[Downtime, ...] = ()
 
     def __post_init__(self) -> None:
         """Reject areas that have nothing to generate occupancy from."""

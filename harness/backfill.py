@@ -38,6 +38,8 @@ from typing import TYPE_CHECKING, Any
 import freezegun
 import yaml
 
+from .downtime import outages
+
 if TYPE_CHECKING:
     from .simulate import Change
 
@@ -132,6 +134,29 @@ def _patch_freezegun() -> None:
     api._should_use_real_time = patch_time.ha_should_use_real_time  # noqa: SLF001
     api.get_current_time = patch_time.ha_get_current_time
     sqlite3.register_adapter(patch_time.HAFakeDatetime, lambda v: v.isoformat(" "))
+
+
+def allow_another_setup() -> None:
+    """Undo what Home Assistant only does once in a process.
+
+    It patches blocking calls for its event loop, and refuses to do that a
+    second time. When it stops it also marks the loop as shutting down, and
+    nothing in a later one could then call into the loop from a thread: the
+    recorder would quietly write no more statistics. Its own test helpers put
+    both back like this.
+    """
+    from homeassistant import block_async_io  # noqa: PLC0415
+    from homeassistant.util import async_ as ha_async  # noqa: PLC0415
+
+    loop = asyncio.get_running_loop()
+    mark = ha_async._SHUTDOWN_RUN_CALLBACK_THREADSAFE  # noqa: SLF001
+    if hasattr(loop, mark):
+        delattr(loop, mark)
+
+    calls: set[Any] = block_async_io._BLOCKED_CALLS.calls  # noqa: SLF001
+    for call in calls:
+        setattr(call.object, call.function, call.original_func)
+    calls.clear()
 
 
 def _real_seconds() -> float:
@@ -336,21 +361,37 @@ async def replay(
         f" {len(changes)} sensor changes"
     )
 
+    zone, down_seed = str(instance.meta["time_zone"]), household_seed or seed
+
+    def off_between(first: datetime, last: datetime) -> list[tuple[datetime, datetime]]:
+        """When Home Assistant is off, which the truth is told it can't grade."""
+        off = outages(
+            instance.profile.downtime, first, last, time_zone=zone, seed=down_seed
+        )
+        for down, back in off:
+            truth.gap(down, back)
+        return off
+
     wall = _real_seconds()
     stops = 0
+    restarts = 0
     _use_instance_code(config_dir)
     with (
         _batched_commits(config_dir),
         freezegun.freeze_time(start, tick=True) as frozen,
     ):
-        hass = await bootstrap.async_setup_hass(
-            RuntimeConfig(config_dir=str(config_dir), skip_pip=True)
-        )
-        if hass is None:
-            raise RuntimeError("Home Assistant failed to set up for the backfill")
-        # Shut down whatever happens from here, so a failure part-way still
-        # runs Home Assistant's stop and final writes; the error carries on.
-        try:
+
+        async def boot() -> Any:
+            """Home Assistant, set up but not started."""
+            made = await bootstrap.async_setup_hass(
+                RuntimeConfig(config_dir=str(config_dir), skip_pip=True)
+            )
+            if made is None:
+                raise RuntimeError("Home Assistant failed to set up for the backfill")
+            return made
+
+        async def started(hass: Any) -> None:
+            """Start it, and wait until it has nothing left to do."""
             await hass.async_start()
             # The instance logs its integrations at debug for live work;
             # over a month that is gigabytes and most of the time. Warnings
@@ -364,15 +405,52 @@ async def replay(
                 )
             await _settle(hass)
 
+        hass = await boot()
+        # Shut down whatever happens from here, so a failure part-way still
+        # runs Home Assistant's stop and final writes; the error carries on.
+        try:
+            await started(hass)
             reported = _real_seconds()
             next_drain = start + DRAIN_EVERY
+
+            async def restart(
+                down: datetime, back: datetime, missed: list[Change]
+            ) -> None:
+                """Stop, let ``missed`` happen unseen, and start again after it."""
+                nonlocal hass, stops, restarts
+                stops += await _advance_to(hass, frozen, down)
+                await _drain_recorder(hass, frozen)
+                helpers = mock_config.helper_states(
+                    (state.entity_id, state.state) for state in hass.states.async_all()
+                )
+                await hass.async_stop()
+                allow_another_setup()
+                helpers |= {
+                    change.knob: change.state
+                    for change in missed
+                    if not change.knob.startswith("input_button.")
+                }
+                frozen.move_to(back)
+                with mock_config.starting_with(config_dir, helpers):
+                    hass = await boot()
+                    await started(hass)
+                restarts += 1
 
             async def live(
                 lived: list[Change], first: datetime, last: datetime
             ) -> None:
                 """Apply ``lived`` through the clock, ``first`` to ``last``."""
                 nonlocal stops, reported, next_drain
+                off = off_between(first, last)
+                unseen_until: datetime | None = None
                 for index, change in enumerate(lived):
+                    while off and off[0][0] <= change.at:
+                        down, back = off.pop(0)
+                        missed = [c for c in lived[index:] if c.at <= back]
+                        await restart(down, back, missed)
+                        unseen_until = back
+                    if unseen_until is not None and change.at <= unseen_until:
+                        continue
                     stops += await _advance_to(hass, frozen, change.at)
                     if change.at >= next_drain:
                         await _drain_recorder(hass, frozen)
@@ -387,6 +465,9 @@ async def replay(
                             f"  {index + 1}/{len(lived)} changes"
                             f"  {_real_seconds() - wall:.0f}s"
                         )
+                # What is left is after the last change.
+                for down, back in off:
+                    await restart(down, back, [])
 
             await live(changes, start, end)
             # The real present moved on while that ran, perhaps by hours for a
@@ -438,7 +519,11 @@ async def replay(
             await _drain_recorder(hass, frozen)
         finally:
             await hass.async_stop()
-    log(f"backfill: done in {_real_seconds() - wall:.0f}s ({stops} clock stops)")
+    log(
+        f"backfill: done in {_real_seconds() - wall:.0f}s ({stops} clock stops"
+        + (f", Home Assistant off {restarts} times" if restarts else "")
+        + ")"
+    )
     return {"changes": len(changes), "stops": stops}
 
 
