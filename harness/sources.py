@@ -524,7 +524,7 @@ def download_release(source: Source, domain: str, asset: str | None) -> Path:
     return code
 
 
-def _clear(link: Path) -> None:
+def remove(link: Path) -> None:
     """Remove whatever is at ``link``: a link, a file or a directory."""
     if link.is_symlink() or link.is_file():
         link.unlink()
@@ -550,7 +550,7 @@ def install(source: Source, domain: str, config_dir: Path, asset: str | None) ->
     custom = config_dir / "custom_components"
     custom.mkdir(exist_ok=True)
     target = custom / domain
-    _clear(target)
+    remove(target)
     if source.kind == LOCAL:
         target.symlink_to(Path(source.value), target_is_directory=True)
     elif source.kind == RELEASE:

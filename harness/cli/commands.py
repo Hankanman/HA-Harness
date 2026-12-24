@@ -7,14 +7,15 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 import socket
 import sys
+import time
 
-from .. import backfill, plugins, snapshots, sources, storage
-from ..instance import Instance, free_port
+from .. import backfill, plugins, snapshots, sources, storage, swap
+from ..instance import Instance, InstanceError, free_port
 from ..instance.base import safe_name
 from ..plugins import plugin_label
 from .arguments import instance_path, project
 from .output import BOLD, GREEN, PROG, RED, YELLOW, colour
-from .running import build, start
+from .running import build, signals_as_ctrl_c, start, stopped_on_failure
 
 
 def cmd_new(args: argparse.Namespace) -> int:
@@ -115,6 +116,78 @@ def cmd_snapshots(_args: argparse.Namespace) -> int:
             f"from {manifest.get('source')} at {manifest.get('commit')}"
         )
     return 0
+
+
+def cmd_swap(args: argparse.Namespace) -> int:
+    """Change an integration's version, keep what is saved, and start again."""
+    instance = Instance.load(instance_path(args))
+    plugin, text = plugins.resolve(args.to, args.available)
+    swap.check(instance, plugin)
+    source = sources.resolve(plugin, text, project())
+    if warning := sources.stale(source):
+        print(f"warning: {warning}", file=sys.stderr)
+    notes = instance.integrations[plugin.name]
+    was = f"{notes['version']} ({sources.describe_installed(notes)})"
+
+    if source.kind == sources.RELEASE:
+        # Before anything is stopped, as this is what can fail.
+        _ = sources.download_release(source, plugin.domain, plugin.release_asset)
+    if was_running := instance.is_running():
+        print(f"stopping {instance.path} ...")
+        instance.stop()
+    entries_were = swap.entry_versions(instance.path, plugin.domain)
+    try:
+        with signals_as_ctrl_c():
+            swap.replace_code(instance, plugin, source)
+    except BaseException:
+        print(
+            f"{plugin.name} is still {was}"
+            + (", and the instance is stopped" if was_running else ""),
+            file=sys.stderr,
+        )
+        raise
+    notes = instance.integrations[plugin.name]
+    now = f"{notes['version']} ({sources.describe_installed(notes)})"
+    print(f"{colour('swapped', GREEN)} {plugin.name}\n  from          {was}")
+    print(f"  to            {now}")
+    if args.no_start:
+        print(f"\nstart it with: {PROG} start --dir {instance.path}")
+        return 0
+
+    swap.set_log_aside(instance)
+    print(f"\nstarting {instance.path} ...")
+    found: list[str] = []
+    with stopped_on_failure(instance):
+        _ = instance.start()
+        try:
+            _ = instance.wait_until_ready()
+        except InstanceError as err:
+            # A result to report, not a reason to stop: the instance is left
+            # running to look into.
+            found.append(str(err).splitlines()[0])
+        instance.wait_for_running()
+        if not args.no_simulate and instance.meta["profile"] is not None:
+            _ = instance.start_simulator()
+        print(f"waiting {args.wait:g}s for what it does next ...")
+        time.sleep(args.wait)
+        if not instance.is_running():
+            raise InstanceError(
+                f"Home Assistant stopped by itself:\n{instance.log_tail()}"
+            )
+    entries = instance.client().config_entries(plugin.domain)
+    entries_are = swap.entry_versions(instance.path, plugin.domain)
+    for entry_id, (title, version) in entries_are.items():
+        _, before = entries_were.get(entry_id, (title, "-"))
+        print(f"  entry         {title}: {before} -> {version}")
+    errors = swap.logged_errors(instance.path)
+    for error in errors:
+        print(f"  {colour('logged', YELLOW)}        {error}")
+    found += swap.problems(plugin.domain, entries, errors)
+    for problem in found:
+        print(f"{colour('problem', RED)}: {problem}")
+    print(f"{colour('running', GREEN)} {instance.base_url}")
+    print(f"\nstop it with:  {PROG} stop --dir {instance.path}")
+    return 1 if found else 0
 
 
 def cmd_restore(args: argparse.Namespace) -> int:

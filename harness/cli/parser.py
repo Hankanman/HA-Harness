@@ -16,6 +16,7 @@ from .arguments import (
     add_build_arguments,
     add_target_arguments,
     port_number,
+    positive_float,
     project,
 )
 from .commands import (
@@ -29,6 +30,7 @@ from .commands import (
     cmd_snapshots,
     cmd_start,
     cmd_stop,
+    cmd_swap,
     cmd_tui,
 )
 from .output import PROG, RED, YELLOW, colour
@@ -132,6 +134,33 @@ def _add_restore(subparsers: Subparsers) -> None:
     )
     _add_simulate_argument(restore)
     restore.set_defaults(func=cmd_restore)
+
+
+def _add_swap(subparsers: Subparsers) -> None:
+    """``swap``."""
+    swap = subparsers.add_parser(
+        "swap",
+        help="change an integration's version, keeping all the instance has saved",
+    )
+    add_target_arguments(swap)
+    _ = swap.add_argument(
+        "--to",
+        required=True,
+        metavar="INTEGRATION",
+        help="the integration and its new source, as --with takes them",
+    )
+    _ = swap.add_argument(
+        "--wait",
+        type=positive_float,
+        default=30.0,
+        metavar="SECONDS",
+        help="how long to let it run before looking for errors (default: 30)",
+    )
+    _ = swap.add_argument(
+        "--no-start", action="store_true", help="swap the code but do not start"
+    )
+    _add_simulate_argument(swap)
+    swap.set_defaults(func=cmd_swap)
 
 
 def _add_others(subparsers: Subparsers) -> None:
@@ -245,6 +274,7 @@ def build_parser(available: dict[str, Plugin] | None = None) -> argparse.Argumen
     }
     _add_stopping(subparsers)
     _add_restore(subparsers)
+    _add_swap(subparsers)
     _add_others(subparsers)
 
     # The harness's own parts have commands too, whatever else is on offer.

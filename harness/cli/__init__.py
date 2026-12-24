@@ -30,6 +30,7 @@ from .commands import (
     cmd_snapshots,
     cmd_start,
     cmd_stop,
+    cmd_swap,
     cmd_tui,
 )
 from .output import BOLD, DIM, GREEN, PROG, RED, RESET, colour, run_checks
@@ -71,6 +72,7 @@ __all__ = [
     "cmd_snapshots",
     "cmd_start",
     "cmd_stop",
+    "cmd_swap",
     "cmd_tui",
     "colour",
     "ensure_running",

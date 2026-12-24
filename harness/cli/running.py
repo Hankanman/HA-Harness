@@ -104,7 +104,7 @@ def build(args: argparse.Namespace, available: dict[str, Plugin]) -> Instance:
 
 
 @contextlib.contextmanager
-def _signals_as_ctrl_c() -> Generator[None]:
+def signals_as_ctrl_c() -> Generator[None]:
     """Let SIGTERM and SIGHUP interrupt like Ctrl-C while the block runs.
 
     Home Assistant runs in its own session, so none of these reach it: what
@@ -153,7 +153,7 @@ def start(instance: Instance, *, follow: bool, simulating: bool = True) -> int:
     """
     print(f"\nstarting {instance.path} ...")
     ready = False
-    with _signals_as_ctrl_c():
+    with signals_as_ctrl_c():
         try:
             _ = instance.start()
             statuses = instance.wait_until_ready()
@@ -199,7 +199,7 @@ def start(instance: Instance, *, follow: bool, simulating: bool = True) -> int:
 @contextlib.contextmanager
 def stopped_on_failure(instance: Instance) -> Generator[None]:
     """Stop an instance this block started if the block doesn't finish."""
-    with _signals_as_ctrl_c():
+    with signals_as_ctrl_c():
         try:
             yield
         except BaseException:
