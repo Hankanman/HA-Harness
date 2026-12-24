@@ -17,7 +17,7 @@ import shlex
 import sys
 from typing import Any
 
-from .. import cli, compare, scenario, score, simulate, sources, washing
+from .. import cli, compare, play, scenario, score, simulate, sources, washing
 from ..instance import Instance
 from ..instance.base import MARKER
 from ..profiles import DEFAULT_PROFILE, PROFILES
@@ -236,7 +236,7 @@ def _compare(args: argparse.Namespace) -> None:
 
 
 def _discard(path: Path) -> None:
-    """Delete one of ``compare``'s own instances, finished or not."""
+    """Delete an instance a command made for itself, finished or not."""
     if (path / MARKER).is_file():
         Instance.load(path, building=True).destroy()
 
@@ -251,9 +251,112 @@ def cmd_compare(args: argparse.Namespace) -> int:
     return 0
 
 
+def _scenario_entity(
+    args: argparse.Namespace, chosen: list[tuple[Plugin, sources.Source]]
+) -> Callable[[str], str]:
+    """Which entity a scenario grades per area: ``--entity``, else a plugin's.
+
+    Raises:
+        PlayError: If nothing names one.
+    """
+    if args.entity:
+        try:
+            return score.entity_template(args.entity)
+        except ValueError as err:
+            raise play.PlayError(str(err)) from err
+    for plugin, _source in chosen:
+        if plugin.occupancy_entity("area") is not None:
+            return lambda slug: str(plugin.occupancy_entity(slug))
+    raise play.PlayError(
+        "nothing in --with names an occupancy entity per area; pass --entity, "
+        "e.g. --entity 'binary_sensor.{area}_occupied'"
+    )
+
+
+def _play_in(
+    instance: Instance, script: scenario.Scenario, entity_for: Callable[[str], str]
+) -> tuple[list[play.RoomResult], list[str]]:
+    """Start an instance, play a scenario in it, stop it and read the results.
+
+    Returns:
+        Each room's result, and what to know before believing them.
+    """
+    warnings: list[str] = []
+    with cli.stopped_on_failure(instance):
+        print("\nstarting Home Assistant, and waiting for the rooms to clear")
+        client = instance.start()
+        _ = instance.wait_until_ready()
+        instance.wait_for_running()
+        if busy := play.settle(client, script, entity_for):
+            warnings.append(
+                f"still not clear when the script began, "
+                f"{scenario.clock_text(script.settle)} after the house went still: "
+                f"{', '.join(busy)}"
+            )
+            print(f"warning: {warnings[0]}", file=sys.stderr)
+        print(f"\nplaying, {scenario.clock_text(script.duration)}", flush=True)
+        played = play.play(client, script, log=lambda line: print(line, flush=True))
+    if played.latest >= 1:
+        warnings.append(
+            f"an event landed {played.latest:.1f}s late; the machine may be too "
+            "busy for this script"
+        )
+    instance.stop()  # so the recorder has written everything
+    play.write_truth(instance.path, script, played)
+    return play.results(instance.path, script, played, entity_for), warnings
+
+
+def _scenario(args: argparse.Namespace) -> None:
+    """Show a scenario and, given an integration, play it."""
+    script = scenario.load(Path(args.file))
+    print(scenario.describe(script))
+    if args.integrations is None:
+        return
+    chosen = cli.chosen_integrations(args, args.available)
+    entity_for = _scenario_entity(args, chosen)
+    print()
+    for plugin, source in chosen:
+        print(f"installing {plugin.name} from {source.describe()}")
+        if stale := sources.stale(source):
+            print(f"warning: {stale}", file=sys.stderr)
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    path = cli.DEFAULT_ROOT / f"scenario-{stamp}"
+    try:
+        instance = Instance.create(
+            path,
+            profile_name=script.reference,
+            integrations=chosen,
+            options=vars(args),
+            days=script.learn,
+            seed=args.seed,
+            time_zone=args.time_zone,
+            port=0,
+            backfill=True,
+        )
+        found, warnings = _play_in(instance, script, entity_for)
+    except KeyboardInterrupt:
+        _discard(path)
+        raise
+    except Exception:
+        if (path / MARKER).is_file():
+            print(f"left {path} to look into", file=sys.stderr)
+        raise
+    print(f"\n{play.format_results(found)}", flush=True)
+    for warning in warnings:
+        print(f"warning: {warning}", file=sys.stderr)
+    if args.keep:
+        print(f"\nkept {path}")
+    else:
+        _discard(path)
+
+
 def cmd_scenario(args: argparse.Namespace) -> int:
-    """Check a scenario file, and show what it would do."""
-    print(scenario.describe(scenario.load(Path(args.file))))
+    """Check a scenario file, show it, and play it if given an integration."""
+    try:
+        _scenario(args)
+    except (RuntimeError, OSError) as err:
+        print(f"{cli.colour('error', cli.RED)}: {err}", file=sys.stderr)
+        return 2
     return 0
 
 
@@ -427,10 +530,33 @@ class Household(Plugin):
 
         script = subparsers.add_parser(
             "scenario",
-            help="check a scenario file (what each sensor does, and who is really "
-            "there) and show it as a timeline",
+            help="show a scenario file (what each sensor does, and who is really "
+            "there) as a timeline, and play it in real time against --with",
         )
         script.add_argument("file", metavar="FILE", help="the scenario's .yaml file")
+        script.add_argument(
+            "--with",
+            dest="integrations",
+            action="append",
+            default=None,
+            metavar="INTEGRATION",
+            help="play it against this, as new's --with takes it; repeat for more. "
+            "Without it the file is only checked and shown",
+        )
+        script.add_argument(
+            "--entity",
+            default=None,
+            help="the entity to grade per area, with {area} for its slug (default: "
+            "the integration's, from its plugin)",
+        )
+        cli.add_seed_arguments(script)
+        script.add_argument(
+            "--keep",
+            action="store_true",
+            help="keep the instance (instances/scenario-...) to look into",
+        )
+        for plugin in available.values():
+            plugin.add_build_arguments(script)
         script.set_defaults(func=cmd_scenario)
 
         profiles = subparsers.add_parser("profiles", help="list the available profiles")

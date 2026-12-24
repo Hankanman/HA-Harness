@@ -191,9 +191,6 @@ def add_history_arguments(
         default=14,
         help="days of synthetic history to seed, 0 for none (default: 14)",
     )
-    parser.add_argument(
-        "--seed", type=int, default=1234, help="random seed for history (default: 1234)"
-    )
     _ = parser.add_argument(
         "--until",
         type=backfill.aware_time,
@@ -202,6 +199,14 @@ def add_history_arguments(
             "end the history here (ISO time with offset) instead of now; builds "
             "with the same --until and --seed live identical histories, for A/B"
         ),
+    )
+    add_seed_arguments(parser)
+
+
+def add_seed_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add what the days lived depend on besides the house: seed and time zone."""
+    parser.add_argument(
+        "--seed", type=int, default=1234, help="random seed for history (default: 1234)"
     )
     _ = parser.add_argument(
         "--time-zone",

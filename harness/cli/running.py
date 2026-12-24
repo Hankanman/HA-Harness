@@ -197,7 +197,7 @@ def start(instance: Instance, *, follow: bool, simulating: bool = True) -> int:
 
 
 @contextlib.contextmanager
-def _stopped_on_failure(instance: Instance) -> Generator[None]:
+def stopped_on_failure(instance: Instance) -> Generator[None]:
     """Stop an instance this block started if the block doesn't finish."""
     with _signals_as_ctrl_c():
         try:
@@ -216,7 +216,7 @@ def ensure_running(instance: Instance) -> None:
     running = instance.is_running()
     if not running:
         print(f"starting {instance.path} ...")
-    with contextlib.nullcontext() if running else _stopped_on_failure(instance):
+    with contextlib.nullcontext() if running else stopped_on_failure(instance):
         if not running:
             _ = instance.start()
         _ = instance.wait_until_ready()
