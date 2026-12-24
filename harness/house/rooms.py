@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
 from ..household import Household
-from .channels import CHANNELS, Fault
+from .channels import CHANNELS, ChannelSpec, Fault, with_hold
 
 #: Floors an area can be on: id -> (name, level).
 FLOORS: dict[str, tuple[str, int]] = {
@@ -103,6 +104,8 @@ class AreaSpec:
         devices: Sensors that share one physical device, as groups of
             ``"channel:index"`` (``("motion:1", "mmwave:1")`` is a combined
             PIR and mmWave sensor). Every other sensor is its own device.
+        holds: How long its PIRs and mmWaves hold on, in seconds, by
+            ``"channel:index"``. One that isn't here has its kind's own.
         wifi_covers: The places whose phones its Wi-Fi access point sees,
             defaulting to the area itself.
         volume_m3: The room's volume, which sets how fast people raise its
@@ -130,6 +133,7 @@ class AreaSpec:
     appliances: tuple[str, ...] = ()
     floor: str | None = None
     damp: float = 0.0
+    holds: Mapping[str, float] = field(default_factory=dict[str, float])
 
     def device_key(self, channel: str, index: int) -> str:
         """The device a sensor belongs to, as a key unique in the profile.
@@ -146,6 +150,12 @@ class AreaSpec:
             if f"{channel}:{index}" in group:
                 return f"{self.slug}_device_{number}"
         return f"{self.slug}_{channel}_{index}"
+
+    def behaviour(self, channel: str, index: int) -> ChannelSpec:
+        """How one of its sensors behaves: its kind's way, with its own hold."""
+        spec = CHANNELS[channel]
+        seconds = self.holds.get(f"{channel}:{index}")
+        return spec if seconds is None else with_hold(spec, seconds)
 
     def fault(self, channel: str, index: int) -> str | None:
         """The fault a sensor has, if any.

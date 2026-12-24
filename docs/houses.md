@@ -132,6 +132,7 @@ letters, digits and `_`, starting with a letter (`living_room`, not
 | `damp` | `0` | Percentage points the room's humidity sits above a dry room's all day: a bathroom that stays humid. From -40 to 40; readings are held to the helper's 0-100 range. |
 | `devices` | each sensor its own device | Groups of sensors that are one device: `[[motion:1, mmwave:1]]` for a multisensor. |
 | `faults` | `[]` | Misbehaving sensors: `{sensor: motion, index: 2, kind: dropouts}`. See [Faults](house-model.md#faults). |
+| `hold` | each kind's own | How long its PIRs and mmWaves hold on, in seconds: `{motion: 90}`. See [Hold times](house-model.md#hold-times). |
 | `wifi_covers` | | Rooms a `wifi_clients` access point here can see. |
 | `occupancy` | | For a house with no people: `{night, morning, day, evening}` probabilities of being occupied, and optionally `visit` (mean minutes, default 35) and `weekend` (a scale, default 1). |
 
