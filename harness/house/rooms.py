@@ -107,6 +107,8 @@ class AreaSpec:
             PIR and mmWave sensor). Every other sensor is its own device.
         holds: How long its PIRs and mmWaves hold on, in seconds, by
             ``"channel:index"``. One that isn't here has its kind's own.
+        shares: Other rooms' sensors that are listed in this one too, as
+            ``"kitchen.motion_1"``. They stay driven by their own room.
         wifi_covers: The places whose phones its Wi-Fi access point sees,
             defaulting to the area itself.
         volume_m3: The room's volume, which sets how fast people raise its
@@ -134,6 +136,7 @@ class AreaSpec:
     appliances: tuple[str, ...] = ()
     floor: str | None = None
     damp: float = 0.0
+    shares: tuple[str, ...] = ()
     holds: Mapping[str, float] = field(default_factory=dict[str, float])
 
     def device_key(self, channel: str, index: int) -> str:
@@ -336,3 +339,18 @@ def area_entities(area: AreaSpec) -> dict[str, list[str]]:
         for channel, count in area.channels.items()
         if count > 0
     }
+
+
+def shared_entities(profile: Profile, area: AreaSpec) -> dict[str, list[str]]:
+    """Other rooms' sensors that an area shares, grouped by channel name.
+
+    An integration that takes a list of sensors per room should be given these
+    beside the room's own (``area_entities``).
+    """
+    found: dict[str, list[str]] = {}
+    for shared in area.shares:
+        slug, _, sensor = shared.partition(".")
+        channel, _, index = sensor.rpartition("_")
+        entity = entity_id(profile.area(slug), channel, int(index))
+        found.setdefault(channel, []).append(entity)
+    return found

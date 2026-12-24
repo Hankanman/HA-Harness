@@ -256,6 +256,7 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
             "devices",
             "faults",
             "hold",
+            "shares",
             "wifi_covers",
             "occupancy",
         },
@@ -371,6 +372,9 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
         devices=devices,
         faults=tuple(faults),
         holds=_holds(spec.get("hold", {}), f"{where}.hold", slug, sensors),
+        shares=_names(
+            spec.get("shares", []), f"{where}.shares", "sensors, like kitchen.motion_1"
+        ),
         wifi_covers=_names(spec.get("wifi_covers", []), f"{where}.wifi_covers"),
         occupancy=occupancy,
     )
@@ -433,9 +437,9 @@ def _holds(
     return found
 
 
-def _names(value: Any, where: str) -> tuple[str, ...]:
+def _names(value: Any, where: str, what: str = "room names") -> tuple[str, ...]:
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
-        raise ProfileError(f"{where}: a list of room names")
+        raise ProfileError(f"{where}: a list of {what}")
     return tuple(value)
 
 
@@ -618,6 +622,26 @@ def _check_neighbours(areas: Mapping[str, AreaSpec]) -> None:
                 )
 
 
+def _check_shares(areas: Mapping[str, AreaSpec]) -> None:
+    """Shared sensors are other rooms' sensors, each shared once."""
+    for area in areas.values():
+        where = f"rooms.{area.slug}.shares"
+        for shared in area.shares:
+            slug, _, sensor = shared.partition(".")
+            channel, _, index = sensor.rpartition("_")
+            owner = areas.get(slug)
+            count = owner.channels.get(channel, 0) if owner else 0
+            if not index.isdecimal() or not 1 <= int(index) <= count:
+                raise ProfileError(
+                    f"{where}: the house has no sensor {shared!r} (write "
+                    "room.kind_number, like kitchen.motion_1)"
+                )
+            if owner is area:
+                raise ProfileError(f"{where}: {shared!r} is the room's own already")
+            if area.shares.count(shared) > 1:
+                raise ProfileError(f"{where}: {shared!r} is given twice")
+
+
 def _check_follows(
     residents: tuple[Person, ...],
     visitors: tuple[Person, ...],
@@ -682,6 +706,7 @@ def _profile(data: Mapping[str, Any], *, thorough: bool = True) -> Profile:
         for slug, spec in raw_rooms.items()
     }
     _check_neighbours(areas)
+    _check_shares(areas)
     entrances = [a.slug for a in areas.values() if a.entrance]
     if len(entrances) > 1:
         raise ProfileError(f"rooms: only one entrance (got {', '.join(entrances)})")
