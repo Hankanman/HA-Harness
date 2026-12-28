@@ -21,12 +21,15 @@ directory, or pass the file to ``harness new --profile``.
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
+from datetime import time
 from pathlib import Path
+import random
 import re
 from typing import Any
 
 import yaml
 
+from ..downtime import Downtime
 from ..household import (
     CLEANER,
     DOG,
@@ -65,6 +68,9 @@ from .channels import (
     FAULT_SILENT,
     FAULT_STUCK,
     FAULT_TIMER,
+    FAULT_UNAVAILABLE_WHEN_OFF,
+    HOLD_CHANNELS,
+    SWITCHED_OFF_CHANNELS,
     Fault,
 )
 from .rooms import FLOORS, AreaSpec, OccupancySpec, Profile, day_routine
@@ -91,11 +97,14 @@ _FAULTS = frozenset(
         FAULT_SILENT,
         FAULT_STUCK,
         FAULT_TIMER,
+        FAULT_UNAVAILABLE_WHEN_OFF,
     }
 )
 #: What can go wrong with a sensor that reads numbers: the other faults
 #: change when something switches on and off.
 _NUMERIC_FAULTS = frozenset({FAULT_DROPOUTS, FAULT_OFFLINE, FAULT_SILENT})
+#: Seconds a PIR or mmWave can be set to hold on for: a day.
+_LONGEST_HOLD = 86400
 #: Day plans the harness has built in, for the people who live there.
 _RESIDENT_ROLES = frozenset(
     {
@@ -248,6 +257,9 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
             "appliances",
             "devices",
             "faults",
+            "hold",
+            "shares",
+            "metadata",
             "wifi_covers",
             "occupancy",
         },
@@ -311,6 +323,14 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
                 f"{', '.join(sorted(_NUMERIC_FAULTS))} apply to it (got "
                 f"{fault['kind']!r})"
             )
+        if (
+            fault["kind"] == FAULT_UNAVAILABLE_WHEN_OFF
+            and fault["sensor"] not in SWITCHED_OFF_CHANNELS
+        ):
+            raise ProfileError(
+                f"{here}.kind: {fault['kind']} is for things with a power switch: "
+                f"{', '.join(sorted(SWITCHED_OFF_CHANNELS))} (got {fault['sensor']!r})"
+            )
         index = _whole(fault.get("index", 1), f"{here}.index", minimum=1)
         if index > sensors[fault["sensor"]]:
             raise ProfileError(
@@ -354,14 +374,119 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
         damp=_damp(spec.get("damp", 0.0), f"{where}.damp"),
         devices=devices,
         faults=tuple(faults),
+        holds=_holds(spec.get("hold", {}), f"{where}.hold", slug, sensors),
+        shares=_names(
+            spec.get("shares", []), f"{where}.shares", "sensors, like kitchen.motion_1"
+        ),
+        metadata=_metadata(spec.get("metadata", {}), f"{where}.metadata", sensors),
         wifi_covers=_names(spec.get("wifi_covers", []), f"{where}.wifi_covers"),
         occupancy=occupancy,
     )
 
 
-def _names(value: Any, where: str) -> tuple[str, ...]:
+def _hold(value: Any, where: str) -> float:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not 1 <= value <= _LONGEST_HOLD
+    ):
+        raise ProfileError(
+            f"{where}: seconds, from 1 to {_LONGEST_HOLD} (got {value!r})"
+        )
+    return float(value)
+
+
+def _numbered(name: str, where: str, sensors: Mapping[str, Any]) -> tuple[str, int]:
+    """One of the room's sensors by kind and number, ``motion_2``."""
+    channel, _, number = name.rpartition("_")
+    if number not in map(str, range(1, sensors.get(channel, 0) + 1)):
+        raise ProfileError(
+            f"{where}: not one of the room's sensors (write the kind and number, "
+            "like motion_2)"
+        )
+    return channel, int(number)
+
+
+def _device_class(value: Any, channel: str, where: str) -> str | None:
+    """A binary sensor's class, or ``none``, which any plain sensor can have."""
+    domain = CHANNELS[channel].domain
+    if domain not in ("binary_sensor", "sensor"):
+        raise ProfileError(f"{where}: a {channel} has none to change")
+    if value == "none":
+        return None
+    if domain == "sensor":
+        raise ProfileError(f"{where}: a {channel} can only have none (got {value!r})")
+    from homeassistant.components.binary_sensor import BinarySensorDeviceClass  # noqa: PLC0415 -- slow
+
+    if value not in (known := [str(each) for each in BinarySensorDeviceClass]):
+        raise ProfileError(f"{where}: none, or one of {', '.join(known)}")
+    return str(value)
+
+
+def _metadata(
+    value: Any, where: str, sensors: Mapping[str, Any]
+) -> dict[str, dict[str, str | None]]:
+    """What a room's sensors are called and said to be, by ``channel:index``."""
+    found: dict[str, dict[str, str | None]] = {}
+    for key, raw in _mapping(value, where).items():
+        here = f"{where}.{key}"
+        channel, index = _numbered(str(key), here, sensors)
+        raw = _mapping(raw, here)
+        _keys(raw, here, {"name", "device_class"})
+        given: dict[str, str | None] = {}
+        if "name" in raw:
+            if not isinstance(raw["name"], str) or not raw["name"].strip():
+                raise ProfileError(f"{here}.name: expected some text")
+            given["name"] = raw["name"]
+        if "device_class" in raw:
+            given["device_class"] = _device_class(
+                raw["device_class"], channel, f"{here}.device_class"
+            )
+        found[f"{channel}:{index}"] = given
+    return found
+
+
+def _holds(
+    value: Any, where: str, slug: str, sensors: Mapping[str, Any]
+) -> dict[str, float]:
+    """How long a room's sensors hold on, by ``channel:index``.
+
+    A kind (``motion``) sets all of the room's, a numbered one (``motion_2``)
+    itself. A range gives each sensor its own time from it, drawn from the
+    sensor's name so that it is the same in every run.
+    """
+    value = _mapping(value, where)
+    found: dict[str, float] = {}
+    # Kinds first, whatever the order in the file, so a number overrides one.
+    for key in sorted(value, key=lambda key: str(key) not in sensors):
+        name, here = str(key), f"{where}.{key}"
+        if name in sensors:
+            channel, indexes = name, range(1, sensors[name] + 1)
+        else:
+            channel, index = _numbered(name, here, sensors)
+            indexes = range(index, index + 1)
+        if channel not in HOLD_CHANNELS:
+            raise ProfileError(
+                f"{here}: only {', '.join(sorted(HOLD_CHANNELS))} have a hold time"
+            )
+        low = high = 0.0
+        if isinstance(value[key], Mapping):
+            _keys(value[key], here, {"from", "to"}, {"from", "to"})
+            low = _hold(value[key]["from"], f"{here}.from")
+            high = _hold(value[key]["to"], f"{here}.to")
+            if low > high:
+                raise ProfileError(f"{here}: from is more than to")
+        else:
+            low = high = _hold(value[key], here)
+        for index in indexes:
+            draw = random.Random(f"hold:{slug}:{channel}:{index}")
+            found[f"{channel}:{index}"] = round(draw.uniform(low, high), 1)
+    return found
+
+
+def _names(value: Any, where: str, what: str = "room names") -> tuple[str, ...]:
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
-        raise ProfileError(f"{where}: a list of room names")
+        raise ProfileError(f"{where}: a list of {what}")
     return tuple(value)
 
 
@@ -409,7 +534,7 @@ def _person(
         # Either a day of their own (``routine``), or one of the built-in roles.
         allowed |= {"routine", "role", "bedroom"}
     if kind == "resident":
-        allowed |= {"sleep", "does_laundry"}
+        allowed |= {"sleep", "does_laundry", "phone_unavailable_when_away"}
         required |= {"bedroom"}
     _keys(spec, where, allowed, required)
     if kind != "pet" and ("routine" in spec) == ("role" in spec):
@@ -462,13 +587,23 @@ def _person(
     sleep = spec.get("sleep", "none")
     if sleep not in _SLEEP:
         raise ProfileError(f"{where}.sleep: one of {', '.join(_SLEEP)}")
+    phone = _bool(spec.get("phone", kind == "resident"), f"{where}.phone")
+    drops_off = _bool(
+        spec.get("phone_unavailable_when_away", False),
+        f"{where}.phone_unavailable_when_away",
+    )
+    if drops_off and not phone:
+        raise ProfileError(
+            f"{where}.phone_unavailable_when_away: they carry no phone (phone: true)"
+        )
     return Person(
         slug,
         str(spec["name"]),
         age,
         role,
         bedroom,
-        phone=_bool(spec.get("phone", kind == "resident"), f"{where}.phone"),
+        phone=phone,
+        phone_unavailable_when_away=drops_off,
         sleep_sensor=_SLEEP[sleep],
         does_laundry=_bool(spec.get("does_laundry", False), f"{where}.does_laundry"),
         plan=routine,
@@ -534,6 +669,27 @@ def _check_neighbours(areas: Mapping[str, AreaSpec]) -> None:
                 )
 
 
+def _check_shares(areas: Mapping[str, AreaSpec]) -> None:
+    """Shared sensors are other rooms' sensors, each shared once."""
+    for area in areas.values():
+        where = f"rooms.{area.slug}.shares"
+        for shared in area.shares:
+            slug, _, sensor = shared.partition(".")
+            channel, _, index = sensor.rpartition("_")
+            owner = areas.get(slug)
+            count = owner.channels.get(channel, 0) if owner else 0
+            # Not ``int(index)``: motion_01 would be a second way to write motion_1.
+            if index not in map(str, range(1, count + 1)):
+                raise ProfileError(
+                    f"{where}: the house has no sensor {shared!r} (write "
+                    "room.kind_number, like kitchen.motion_1)"
+                )
+            if owner is area:
+                raise ProfileError(f"{where}: {shared!r} is the room's own already")
+            if area.shares.count(shared) > 1:
+                raise ProfileError(f"{where}: {shared!r} is given twice")
+
+
 def _check_follows(
     residents: tuple[Person, ...],
     visitors: tuple[Person, ...],
@@ -563,6 +719,37 @@ def _check_follows(
         allowed.add(pet.slug)
 
 
+def _downtime(value: Any, where: str) -> tuple[Downtime, ...]:
+    """When Home Assistant is off, as ``{from, to}`` local times."""
+    if not isinstance(value, list):
+        raise ProfileError(f"{where}: a list, like [{{from: 01:00, to: 06:30}}]")
+    found: list[Downtime] = []
+    for n, raw in enumerate(value):
+        here = f"{where}[{n}]"
+        raw = _mapping(raw, here)
+        _keys(raw, here, {"from", "to", "chance"}, {"from", "to"})
+        off, on = (_clock(raw[key], f"{here}.{key}") for key in ("from", "to"))
+        if off == on:
+            raise ProfileError(f"{here}: from and to are the same time")
+        chance = raw.get("chance", 1)
+        if isinstance(chance, bool) or not isinstance(chance, (int, float)):
+            raise ProfileError(f"{here}.chance: a number from 0 to 1")
+        if not 0 <= chance <= 1:
+            raise ProfileError(f"{here}.chance: a number from 0 to 1 (got {chance})")
+        found.append(Downtime(off, on, float(chance)))
+    return tuple(found)
+
+
+def _clock(value: Any, where: str) -> time:
+    """A time of day, ``01:00`` or ``7:30``."""
+    match = (
+        re.fullmatch(r"(\d{1,2}):(\d{2})", value) if isinstance(value, str) else None
+    )
+    if match is None or int(match[1]) > 23 or int(match[2]) > 59:
+        raise ProfileError(f"{where}: a time of day, like 01:00 (got {value!r})")
+    return time(int(match[1]), int(match[2]))
+
+
 def _profile(data: Mapping[str, Any], *, thorough: bool = True) -> Profile:
     where = "the file"
     _keys(
@@ -577,6 +764,8 @@ def _profile(data: Mapping[str, Any], *, thorough: bool = True) -> Profile:
             "people",
             "visitors",
             "pets",
+            "integrations",
+            "downtime",
         },
         {"name", "description", "rooms"},
     )
@@ -597,6 +786,7 @@ def _profile(data: Mapping[str, Any], *, thorough: bool = True) -> Profile:
         for slug, spec in raw_rooms.items()
     }
     _check_neighbours(areas)
+    _check_shares(areas)
     entrances = [a.slug for a in areas.values() if a.entrance]
     if len(entrances) > 1:
         raise ProfileError(f"rooms: only one entrance (got {', '.join(entrances)})")
@@ -630,6 +820,12 @@ def _profile(data: Mapping[str, Any], *, thorough: bool = True) -> Profile:
         for n, room in enumerate(layout.get("shut_to_pets", ()))
     )
 
+    integrations = {
+        str(plugin): _mapping(asked, f"integrations.{plugin}")
+        for plugin, asked in _mapping(
+            data.get("integrations", {}), "integrations"
+        ).items()
+    }
     weeks = parse_week(data.get("week"), "week")
 
     def people(key: str, kind: str) -> tuple[Person, ...]:
@@ -641,6 +837,7 @@ def _profile(data: Mapping[str, Any], *, thorough: bool = True) -> Profile:
             for n, item in enumerate(found)
         )
 
+    downtime = _downtime(data.get("downtime", []), "downtime")
     residents = people("people", "resident")
     if not residents:
         # No one lives there: each room follows its own ``occupancy`` instead.
@@ -652,7 +849,11 @@ def _profile(data: Mapping[str, Any], *, thorough: bool = True) -> Profile:
                     f"rooms.{area.slug}: needs occupancy, or the house needs people"
                 )
         return Profile(
-            name=name, description=str(data["description"]), areas=tuple(areas.values())
+            name=name,
+            description=str(data["description"]),
+            areas=tuple(areas.values()),
+            integrations=integrations,
+            downtime=downtime,
         )
     visitors = people("visitors", "visitor")
     pets = people("pets", "pet")
@@ -674,6 +875,8 @@ def _profile(data: Mapping[str, Any], *, thorough: bool = True) -> Profile:
             doors=tuple(doors),
             shut_to_pets=shut,
         ),
+        integrations=integrations,
+        downtime=downtime,
     )
 
 

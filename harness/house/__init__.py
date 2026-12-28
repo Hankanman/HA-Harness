@@ -22,6 +22,7 @@ from .channels import (
     FAULT_SILENT,
     FAULT_STUCK,
     FAULT_TIMER,
+    FAULT_UNAVAILABLE_WHEN_OFF,
     FAULTS_WITH_ONLINE,
     MODEL_APPLIANCE,
     MODEL_BUTTON,
@@ -58,6 +59,7 @@ from .rooms import (
     day_routine,
     entity_id,
     in_bed_awake,
+    shared_entities,
     with_area,
 )
 
@@ -79,6 +81,7 @@ __all__ = [
     "FAULT_SILENT",
     "FAULT_STUCK",
     "FAULT_TIMER",
+    "FAULT_UNAVAILABLE_WHEN_OFF",
     "FLOORS",
     "MODEL_APPLIANCE",
     "MODEL_BUTTON",
@@ -112,5 +115,6 @@ __all__ = [
     "day_routine",
     "entity_id",
     "in_bed_awake",
+    "shared_entities",
     "with_area",
 ]

@@ -62,6 +62,8 @@ class Person:
         phone: Whether they carry a phone that reports home and away (a
             device tracker behind their person entity). Without one their
             person entity stays ``unknown``.
+        phone_unavailable_when_away: Whether its tracker and its room sensor
+            are ``unavailable`` while it is away, rather than saying so.
         sleep_sensor: ``SLEEP_BINARY`` (a bed sensor or watch: on while
             asleep), ``SLEEP_CONFIDENCE`` (a phone sleep app: 0-100) or
             ``None``.
@@ -90,6 +92,7 @@ class Person:
     role: str
     bedroom: str
     phone: bool = True
+    phone_unavailable_when_away: bool = False
     sleep_sensor: str | None = None
     dwell_minutes: dict[str, float] = field(default_factory=dict)
     bed_screen_minutes: float = 0.0

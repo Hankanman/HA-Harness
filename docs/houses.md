@@ -107,6 +107,8 @@ is: `people[0].routine[2].stays[1].room: no room 'attic'`.
 | `people` | | The residents. |
 | `visitors` | | People who come and go: a cleaner, a dog walker. |
 | `pets` | | Animals. |
+| `integrations` | | What the house asks of an integration, by its plugin's name. See [For an integration](#for-an-integration). |
+| `downtime` | | When the house's Home Assistant is off, day by day. See [Downtime](house-model.md#downtime). |
 
 A house with no `people` is an empty house whose rooms are occupied at random
 (as `minimal` is): every room then needs an `occupancy`. Visitors and pets need
@@ -132,6 +134,9 @@ letters, digits and `_`, starting with a letter (`living_room`, not
 | `damp` | `0` | Percentage points the room's humidity sits above a dry room's all day: a bathroom that stays humid. From -40 to 40; readings are held to the helper's 0-100 range. |
 | `devices` | each sensor its own device | Groups of sensors that are one device: `[[motion:1, mmwave:1]]` for a multisensor. |
 | `faults` | `[]` | Misbehaving sensors: `{sensor: motion, index: 2, kind: dropouts}`. See [Faults](house-model.md#faults). |
+| `hold` | each kind's own | How long its PIRs and mmWaves hold on, in seconds: `{motion: 90}`. See [Hold times](house-model.md#hold-times). |
+| `shares` | `[]` | Other rooms' sensors that are this room's too: `[kitchen.motion_1]`. See [Shared sensors](house-model.md#shared-sensors). |
+| `metadata` | tidy | What a sensor is called and says it is, for one that isn't set up neatly: `{motion_1: {name: Sensor 3, device_class: none}}`. See [Untidy sensors](house-model.md#untidy-sensors). |
 | `wifi_covers` | | Rooms a `wifi_clients` access point here can see. |
 | `occupancy` | | For a house with no people: `{night, morning, day, evening}` probabilities of being occupied, and optionally `visit` (mean minutes, default 35) and `weekend` (a scale, default 1). |
 
@@ -179,6 +184,7 @@ What each does is in [The simulated house](house-model.md#what-the-sensors-do).
 | `role` | residents, visitors | | One of the harness's built-in day plans instead of a routine. Give one or the other. |
 | `sleep` | residents | `none` | Their sleep sensor: `binary` (a bed sensor or watch), `confidence` (a phone sleep app's 0-100) or `none`. |
 | `phone` | residents, visitors | residents `true` | Whether they carry a phone the household's trackers see. |
+| `phone_unavailable_when_away` | residents | `false` | Their phone's tracker and room sensor are `unavailable` while it is away. |
 | `does_laundry` | residents | `false` | Who runs the washer and dryer. |
 | `age` | all | `40`, pets `5` | |
 | `weights` | all | the role's | How likely they are to be in each room when at home. One set, or one each for `morning`, `day`, `evening` and `late`. Rooms may be `elsewhere`. |
@@ -191,6 +197,25 @@ The built-in roles, as `family` and `couple` use them, are
 `secondary_friend` and `infant_friend` for visitors. They follow the family's
 shared calendar (dinner, the school run, weekends away) and expect the rooms
 named in `places`.
+
+### For an integration
+
+`integrations` holds settings for the integrations you install in the house, under
+their plugin's name. Each is read by that plugin when it is installed, and ignored
+otherwise.
+
+```yaml
+integrations:
+  aod:
+    away_entity: lounge.custom_binary_1
+```
+
+| Key | Meaning |
+| --- | --- |
+| `aod.away_entity` | The entity Area Occupancy Detection's away mode follows: an entity id the house has (`binary_sensor.vacation_mode`, `input_boolean.mock_lounge_custom_binary_1`), or a room's sensor (`lounge.custom_binary_1`). It has to be a `binary_sensor`, `input_boolean` or `switch`. |
+
+`harness new` refuses an entity the house doesn't have. `family` uses its vacation
+mode without being told.
 
 ## Routines
 

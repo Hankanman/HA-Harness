@@ -84,6 +84,7 @@ def configure(
                 "version": version,
                 "local": isinstance(plugin, LocalIntegration),
             }
+            sources.record_checkout(setup.installed[plugin.name])
     except PluginError as err:
         raise InstanceError(str(err)) from err
     return setup

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 
+from .. import sources
 from ..client import ApiError, Client
 from .base import (
     DEFAULT_PASSWORD,
@@ -74,6 +75,11 @@ class Running(Simulated):
         ]
         if debug:
             command.append("--debug")
+
+        # A linked checkout may have moved since the last start: note what this
+        # one loads. Saved with the pid.
+        for notes in self.integrations.values():
+            sources.record_checkout(notes)
 
         log = self.log_path.open("w", encoding="utf-8")
         process = subprocess.Popen(

@@ -21,9 +21,10 @@ import yaml
 
 from harness import cli, instance as instance_module, plugins, sections, sources
 from harness.cli import running as cli_running
-from harness.house.loader import load_directory
+from harness.house.loader import load_directory, load_text
 from harness.instance import build
-from harness.plugins import aod
+from harness.mock_config import device_spec
+from harness.plugins import PluginError, aod
 from harness.profiles import CHANNELS, PROFILES, ProfileError, get_profile
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -105,6 +106,93 @@ class TestBundledAod:
         assert all(area[aod.CONF_WASP_ENABLED] for area in bathrooms)
         assert entry["options"][aod.CONF_AWAY_MODE_ENTITY]
 
+    @staticmethod
+    def _away(asked: str, name: str = "tiny") -> str | None:
+        house = load_text(
+            f"name: {name}\ndescription: One room\n"
+            "rooms:\n  lounge:\n    purpose: social\n"
+            "    sensors: {motion: 1, custom_binary: 2, temperature: 1}\n"
+            "people: [{id: a, name: A, bedroom: lounge, role: home_worker}]\n"
+            f"integrations: {asked}\n"
+        )
+        entry = aod.config_entry(house, version=CONF_VERSION, minor=0)
+        return entry["options"].get(aod.CONF_AWAY_MODE_ENTITY)
+
+    @pytest.mark.parametrize(
+        ("asked", "entity"),
+        [
+            ("lounge.custom_binary_2", "binary_sensor.lounge_custom_binary_2"),
+            *(
+                (entity, entity)
+                for entity in (
+                    "binary_sensor.lounge_custom_binary_1",
+                    "input_boolean.mock_lounge_custom_binary_1",
+                    "binary_sensor.vacation_mode",
+                )
+            ),
+        ],
+    )
+    def test_a_house_names_its_away_entity(self, asked: str, entity: str) -> None:
+        assert self._away(f"{{aod: {{away_entity: {asked}}}}}") == entity
+        assert self._away(f"{{aod: {{away_entity: {asked}}}}}", "family") == entity
+
+    def test_no_away_entity_unless_asked_and_other_plugins_are_left_alone(self) -> None:
+        assert self._away("{}") is None
+        assert self._away("{thing: {whatever: 1}}") is None
+
+    def test_a_family_with_nobody_in_it_has_no_vacation_to_follow(self) -> None:
+        empty = load_text(
+            "name: family\ndescription: Empty\nrooms:\n  hall:\n    purpose: utility\n"
+            "    sensors: {motion: 1}\n"
+            "    occupancy: {night: 0, morning: 0, day: 0, evening: 0}\n"
+        )
+        assert aod.away_entity(empty) is None
+
+    @pytest.mark.parametrize(
+        ("asked", "message"),
+        [
+            (
+                "{away_entity: lounge.custom_binary_3}",
+                "has no 'lounge.custom_binary_3'",
+            ),
+            ("{away_entity: input_boolean.nope}", "has no 'input_boolean.nope'"),
+            ("{away: lounge.motion_1}", "unknown away"),
+            (
+                "{away_entity: lounge.temperature_1}",
+                "can't follow sensor.lounge_temperature_1",
+            ),
+            (
+                "{away_entity: input_number.mock_lounge_temperature_1}",
+                "can't follow input_number",
+            ),
+        ],
+    )
+    def test_an_away_entity_the_house_lacks_is_refused(
+        self, asked: str, message: str
+    ) -> None:
+        with pytest.raises(PluginError, match=message):
+            self._away(f"{{aod: {asked}}}")
+
+    def test_a_shared_sensor_is_in_both_rooms_and_built_once(self) -> None:
+        house = load_text(
+            "name: tiny\ndescription: Two rooms\nrooms:\n"
+            "  kitchen: {purpose: food_prep, sensors: {motion: 2}}\n"
+            "  diner: {purpose: eating, sensors: {mmwave: 1}, "
+            "shares: [kitchen.motion_2]}\n"
+            "people: [{id: a, name: A, bedroom: diner, role: home_worker}]\n"
+        )
+        kitchen, diner = (
+            sub["data"]["motion_sensors"]
+            for sub in aod.config_entry(house, version=CONF_VERSION, minor=0)[
+                "subentries"
+            ]
+        )
+        shared = "binary_sensor.kitchen_motion_2"
+        assert kitchen == ["binary_sensor.kitchen_motion_1", shared]
+        assert diner == ["binary_sensor.diner_mmwave_1", shared]
+        built = [entity["entity_id"] for entity in device_spec(house)["entities"]]
+        assert sorted(built) == sorted({*kitchen, *diner})
+
     def test_an_entry_version_it_cannot_write_is_refused(self, tmp_path) -> None:
         code = tmp_path / "code"
         code.mkdir()
@@ -121,6 +209,134 @@ class TestBundledAod:
                 port=8123,
                 frontend=False,
             )
+
+
+def _git(root: Path, *args: str) -> str:
+    """Run git in a test repository."""
+    who = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+    return subprocess.run(
+        ["git", *who, "-C", str(root), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def _commit(root: Path, version: str) -> str:
+    """Commit the integration at a version, and return the commit."""
+    code = root / "custom_components" / DOMAIN
+    code.mkdir(parents=True, exist_ok=True)
+    (code / "manifest.json").write_text(
+        json.dumps({"domain": DOMAIN, "version": version})
+    )
+    _git(root, "add", ".")
+    _git(root, "commit", "-q", "-m", version)
+    return _git(root, "rev-parse", "HEAD")
+
+
+def _checkout(root: Path, version: str) -> str:
+    """Make a checkout of the integration on ``main``; return its commit."""
+    root.mkdir(exist_ok=True)
+    _git(root, "init", "-q", "-b", "main")
+    return _commit(root, version)
+
+
+class TestWhichCode:
+    """Knowing, and keeping, the exact code an instance runs."""
+
+    def test_a_ref_stays_at_its_commit_when_the_branch_moves(self, tmp_path) -> None:
+        repo, config = tmp_path / "repo", tmp_path / "inst"
+        config.mkdir()
+        first = _checkout(repo, "1")
+        source = sources.resolve(aod.plugin, "ref:main", repo)
+        _commit(repo, "2")
+
+        # As a restore does: from what harness.json kept.
+        kept = sources.Source.from_meta(json.loads(json.dumps(source.to_meta())))
+        assert sources.install(kept, DOMAIN, config, None) == "1"
+        assert kept.describe() == f"git ref main at {first[:10]}"
+
+    def test_a_ref_kept_without_a_commit_still_installs(self, tmp_path) -> None:
+        repo, config = tmp_path / "repo", tmp_path / "inst"
+        config.mkdir()
+        _checkout(repo, "1")
+        old = {"kind": "ref", "value": "main", "repo": str(repo)}
+        source = sources.Source.from_meta(old)
+        assert sources.install(source, DOMAIN, config, None) == "1"
+        assert source.describe() == "git ref main"
+
+    def test_an_unknown_ref_is_refused_by_name(self, tmp_path) -> None:
+        _checkout(tmp_path, "1")
+        with pytest.raises(plugins.PluginError, match="no git ref 'nope'"):
+            sources.resolve(aod.plugin, "ref:nope", tmp_path)
+
+    @pytest.mark.parametrize("key", ["commit", "value"])
+    def test_a_kept_ref_is_never_a_git_option(self, tmp_path, key: str) -> None:
+        repo, config = tmp_path / "repo", tmp_path / "inst"
+        config.mkdir()
+        _checkout(repo, "1")
+        written = tmp_path / "written"
+        kept = {"kind": "ref", "value": "main", "repo": str(repo)}
+        source = sources.Source.from_meta(kept | {key: f"--output={written}"})
+        with pytest.raises(plugins.PluginError, match="no git ref"):
+            sources.install(source, DOMAIN, config, None)
+        assert not written.exists()
+
+    def test_looking_at_a_checkout_starts_no_file_monitor(self, tmp_path) -> None:
+        _checkout(tmp_path, "1")
+        ran = tmp_path / "ran"
+        hook = tmp_path / "monitor.sh"
+        hook.write_text(f"#!/bin/sh\ntouch '{ran}'\n")
+        hook.chmod(0o755)
+        _git(tmp_path, "config", "core.fsmonitor", str(hook))
+        source = sources.resolve(aod.plugin, "local", tmp_path)
+        assert sources.checkout(source) is not None
+        assert not ran.exists()
+
+    def test_a_link_says_what_it_ran_and_what_it_is_now(self, tmp_path) -> None:
+        first = _checkout(tmp_path, "1")
+        code = tmp_path / "custom_components" / DOMAIN
+        source = sources.resolve(aod.plugin, "local", tmp_path)
+        notes = {"source": source.to_meta()}
+        sources.record_checkout(notes)
+        ran = f"local {code}, main at {first[:10]}"
+        assert sources.describe_installed(notes) == ran
+
+        # Running it is not changing it; another branch at the same commit is
+        # the same code.
+        (code / "__pycache__").mkdir()
+        (code / "__pycache__" / "x.pyc").write_text("")
+        _git(tmp_path, "switch", "-q", "-c", "other")
+        assert sources.describe_installed(notes) == ran
+
+        (code / "new.py").write_text("")
+        assert sources.describe_installed(notes) == (
+            f"{ran}; the checkout is now other at {first[:10]} with uncommitted changes"
+        )
+        second = _commit(tmp_path, "2")
+        assert sources.describe_installed(notes).endswith(
+            f"{ran}; the checkout is now other at {second[:10]}"
+        )
+
+    def test_a_link_outside_git_is_only_its_path(self, tmp_path) -> None:
+        notes = {"source": sources.Source(sources.LOCAL, str(tmp_path)).to_meta()}
+        sources.record_checkout(notes)
+        assert notes["checkout"] is None
+        assert sources.describe_installed(notes) == f"local {tmp_path}"
+
+    def test_a_branch_behind_its_remote_is_warned_about(self, tmp_path) -> None:
+        remote, clone = tmp_path / "remote", tmp_path / "clone"
+        _checkout(remote, "1")
+        _git(tmp_path, "clone", "-q", str(remote), str(clone))
+        assert sources.stale(sources.resolve(aod.plugin, "ref:main", clone)) is None
+
+        _commit(remote, "2")
+        _git(clone, "fetch", "-q")
+        warning = sources.stale(sources.resolve(aod.plugin, "ref:main", clone))
+        assert warning is not None
+        assert "main is 1 commit behind origin/main" in warning
+        for current in ("ref:origin/main", "ref:HEAD~0"):
+            assert sources.stale(sources.resolve(aod.plugin, current, clone)) is None
 
 
 class TestSources:
@@ -153,13 +369,12 @@ class TestSources:
         assert source == spec.partition("@")[2]
 
     def test_a_ref_with_a_slash_is_a_ref(self, tmp_path) -> None:
-        checkout = tmp_path / "custom_components" / aod.DOMAIN
-        checkout.mkdir(parents=True)
-        (checkout / "manifest.json").write_text('{"domain": "area_occupancy"}')
-        subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+        commit = _checkout(tmp_path, "1")
+        _git(tmp_path, "branch", "feature/x")
         source = sources.resolve(aod.plugin, "ref:feature/x", tmp_path)
         assert source.kind == sources.REF
         assert source.value == "feature/x"
+        assert source.commit == commit
 
     def test_a_path_after_the_at_links_that_directory(self, tmp_path) -> None:
         code = tmp_path / "my_thing"

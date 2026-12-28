@@ -141,42 +141,11 @@ def add_build_arguments(
             f"{', '.join(defaults) or NONE} (from pyproject.toml)"
         ),
     )
-    _ = parser.add_argument(
-        "--profile",
-        default=None,
-        metavar="NAME_OR_FILE",
-        help=(
-            "the house to build: one of "
-            f"{', '.join(sorted(PROFILES))}, or the path of a .yaml profile "
-            "file; without it plain Home Assistant, or the "
-            f"{DEFAULT_PROFILE} profile if an integration needs a house"
-        ),
-    )
-    parser.add_argument(
-        "--days",
-        type=_days,
-        default=14,
-        help="days of synthetic history to seed, 0 for none (default: 14)",
-    )
-    parser.add_argument(
-        "--seed", type=int, default=1234, help="random seed for history (default: 1234)"
-    )
-    parser.add_argument(
-        "--until",
-        type=backfill.aware_time,
-        default=None,
-        help=(
-            "end the history here (ISO time with offset) instead of now; builds "
-            "with the same --until and --seed live identical histories, for A/B"
-        ),
-    )
-    parser.add_argument(
-        "--time-zone",
-        type=_time_zone,
-        default="Europe/London",
-        help=(
-            "instance time zone; routines run on local time, so a zone with "
-            "DST is the more honest default (default: Europe/London)"
+    add_history_arguments(
+        parser,
+        without_profile=(
+            f"plain Home Assistant, or the {DEFAULT_PROFILE} profile if an "
+            "integration needs a house"
         ),
     )
     parser.add_argument(
@@ -185,7 +154,7 @@ def add_build_arguments(
         default=0,
         help="port to listen on, 0 picks a free one (default: 0)",
     )
-    parser.add_argument(
+    _ = parser.add_argument(
         "--no-frontend",
         action="store_true",
         help="skip the frontend for a faster boot (no clicking, API only)",
@@ -195,3 +164,56 @@ def add_build_arguments(
     )
     for plugin in available.values():
         plugin.add_build_arguments(parser)
+
+
+def add_history_arguments(
+    parser: argparse.ArgumentParser, *, without_profile: str
+) -> None:
+    """Add the arguments describing the house and the days it lives.
+
+    Args:
+        parser: The subcommand parser to extend.
+        without_profile: What is built when ``--profile`` isn't given.
+    """
+    _ = parser.add_argument(
+        "--profile",
+        default=None,
+        metavar="NAME_OR_FILE",
+        help=(
+            "the house to build: one of "
+            f"{', '.join(sorted(PROFILES))}, or the path of a .yaml profile "
+            f"file; without it {without_profile}"
+        ),
+    )
+    parser.add_argument(
+        "--days",
+        type=_days,
+        default=14,
+        help="days of synthetic history to seed, 0 for none (default: 14)",
+    )
+    _ = parser.add_argument(
+        "--until",
+        type=backfill.aware_time,
+        default=None,
+        help=(
+            "end the history here (ISO time with offset) instead of now; builds "
+            "with the same --until and --seed live identical histories, for A/B"
+        ),
+    )
+    add_seed_arguments(parser)
+
+
+def add_seed_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add what the days lived depend on besides the house: seed and time zone."""
+    parser.add_argument(
+        "--seed", type=int, default=1234, help="random seed for history (default: 1234)"
+    )
+    _ = parser.add_argument(
+        "--time-zone",
+        type=_time_zone,
+        default="Europe/London",
+        help=(
+            "instance time zone; routines run on local time, so a zone with "
+            "DST is the more honest default (default: Europe/London)"
+        ),
+    )

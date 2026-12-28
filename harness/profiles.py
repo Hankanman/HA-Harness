@@ -40,6 +40,7 @@ from .house import (
     FAULT_SILENT,
     FAULT_STUCK,
     FAULT_TIMER,
+    FAULT_UNAVAILABLE_WHEN_OFF,
     FAULTS_WITH_ONLINE,
     FLOORS,
     MODEL_APPLIANCE,
@@ -73,6 +74,7 @@ from .house import (
     area_entities,
     entity_id,
     in_bed_awake,
+    shared_entities,
     with_area,
 )
 from .house.bundled import PROFILES
@@ -98,6 +100,7 @@ __all__ = [
     "FAULT_SILENT",
     "FAULT_STUCK",
     "FAULT_TIMER",
+    "FAULT_UNAVAILABLE_WHEN_OFF",
     "FLOORS",
     "MODEL_APPLIANCE",
     "MODEL_BUTTON",
@@ -135,6 +138,7 @@ __all__ = [
     "in_bed_awake",
     "register_directory",
     "resolve_profile",
+    "shared_entities",
     "with_area",
 ]
 

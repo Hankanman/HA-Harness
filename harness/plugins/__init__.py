@@ -55,6 +55,7 @@ if TYPE_CHECKING:
 BUNDLED: dict[str, str] = {
     "aod": "harness.plugins.aod:plugin",
     "backfill": "harness.plugins.backfill:plugin",
+    "bermuda": "harness.plugins.bermuda:plugin",
     "devices": "harness.plugins.devices:plugin",
     "household": "harness.plugins.household:plugin",
 }
@@ -183,6 +184,16 @@ class Plugin:
 
     def after_create(self, instance: Instance, context: BuildContext) -> None:
         """Act on the finished instance, saved to disk but not yet started."""
+
+    def before_start(self, config_dir: Path) -> None:
+        """Check, just before every start, that the instance is safe to start.
+
+        Args:
+            config_dir: The instance directory, not running.
+
+        Raises:
+            PluginError: If it must not be started as it is.
+        """
 
     def restore_code(self, config_dir: Path) -> None:
         """Put code the plugin links in back, after a snapshot is restored."""

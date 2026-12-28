@@ -114,13 +114,20 @@ class Instance(Installed):
             until=until,
             backfill=backfill,
         )
-        setup = build.configure(base, builtins, integrations)
-        build.write_configuration(base, setup, port=port, frontend=frontend)
-        rows = (
-            build.seed_database(base, setup, integrations)
-            if profile is not None and days > 0 and not backfill
-            else {}
-        )
+        try:
+            setup = build.configure(base, builtins, integrations)
+            build.write_configuration(base, setup, port=port, frontend=frontend)
+            rows = (
+                build.seed_database(base, setup, integrations)
+                if profile is not None and days > 0 and not backfill
+                else {}
+            )
+        except BaseException:
+            # A refused setting, usually: nothing in there is worth keeping,
+            # and it would only stop the corrected command. A failure further
+            # on leaves what it had, with the log of the history it lived.
+            cls._remove_tree(path)
+            raise
 
         instance = cls(
             path=path,

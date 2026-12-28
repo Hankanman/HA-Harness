@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from typing import Any
 
+from ..downtime import Downtime
 from ..household import Household
-from .channels import CHANNELS, Fault
+from .channels import CHANNELS, ChannelSpec, Fault, with_hold
 
 #: Floors an area can be on: id -> (name, level).
 FLOORS: dict[str, tuple[str, int]] = {
@@ -103,6 +106,13 @@ class AreaSpec:
         devices: Sensors that share one physical device, as groups of
             ``"channel:index"`` (``("motion:1", "mmwave:1")`` is a combined
             PIR and mmWave sensor). Every other sensor is its own device.
+        metadata: What a sensor's integration calls it (``name``) and says it
+            is (``device_class``, ``None`` for nothing), by
+            ``channel:index``, where that isn't the usual.
+        holds: How long its PIRs and mmWaves hold on, in seconds, by
+            ``"channel:index"``. One that isn't here has its kind's own.
+        shares: Other rooms' sensors that are listed in this one too, as
+            ``"kitchen.motion_1"``. They stay driven by their own room.
         wifi_covers: The places whose phones its Wi-Fi access point sees,
             defaulting to the area itself.
         volume_m3: The room's volume, which sets how fast people raise its
@@ -130,6 +140,11 @@ class AreaSpec:
     appliances: tuple[str, ...] = ()
     floor: str | None = None
     damp: float = 0.0
+    shares: tuple[str, ...] = ()
+    holds: Mapping[str, float] = field(default_factory=dict[str, float])
+    metadata: Mapping[str, Mapping[str, str | None]] = field(
+        default_factory=dict[str, Mapping[str, str | None]]
+    )
 
     def device_key(self, channel: str, index: int) -> str:
         """The device a sensor belongs to, as a key unique in the profile.
@@ -146,6 +161,12 @@ class AreaSpec:
             if f"{channel}:{index}" in group:
                 return f"{self.slug}_device_{number}"
         return f"{self.slug}_{channel}_{index}"
+
+    def behaviour(self, channel: str, index: int) -> ChannelSpec:
+        """How one of its sensors behaves: its kind's way, with its own hold."""
+        spec = CHANNELS[channel]
+        seconds = self.holds.get(f"{channel}:{index}")
+        return spec if seconds is None else with_hold(spec, seconds)
 
     def fault(self, channel: str, index: int) -> str | None:
         """The fault a sensor has, if any.
@@ -219,12 +240,19 @@ class Profile:
         areas: The areas to create.
         household: The people who live there, or ``None`` for one routine
             chain per area.
+        integrations: What the house asks of an integration installed in it,
+            by its plugin's name. Only that plugin knows what it means.
+        downtime: When its Home Assistant is off, day by day.
     """
 
     name: str
     description: str
     areas: tuple[AreaSpec, ...] = field(default_factory=tuple)
     household: Household | None = None
+    integrations: Mapping[str, Mapping[str, Any]] = field(
+        default_factory=dict[str, Mapping[str, Any]]
+    )
+    downtime: tuple[Downtime, ...] = ()
 
     def __post_init__(self) -> None:
         """Reject areas that have nothing to generate occupancy from."""
@@ -320,3 +348,18 @@ def area_entities(area: AreaSpec) -> dict[str, list[str]]:
         for channel, count in area.channels.items()
         if count > 0
     }
+
+
+def shared_entities(profile: Profile, area: AreaSpec) -> dict[str, list[str]]:
+    """Other rooms' sensors that an area shares, grouped by channel name.
+
+    An integration that takes a list of sensors per room should be given these
+    beside the room's own (``area_entities``).
+    """
+    found: dict[str, list[str]] = {}
+    for shared in area.shares:
+        slug, _, sensor = shared.partition(".")
+        channel, _, index = sensor.rpartition("_")
+        entity = entity_id(profile.area(slug), channel, int(index))
+        found.setdefault(channel, []).append(entity)
+    return found

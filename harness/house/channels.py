@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 PULSE_ENTRY = "entry"
 PULSE_CROSSING = "crossing"
@@ -233,6 +233,17 @@ class ChannelSpec:
         if asleep > 0 and self.p_active_asleep is not None:
             return self.p_active_asleep
         return self.p_active_empty
+
+
+def with_hold(spec: ChannelSpec, seconds: float) -> ChannelSpec:
+    """A PIR or mmWave that holds on for this long.
+
+    For a PIR that is after each detection; for an mmWave, after the room
+    empties.
+    """
+    if spec.model == MODEL_PIR:
+        return replace(spec, hold_seconds=seconds)
+    return replace(spec, release_seconds=seconds)
 
 
 # The channels a profile can ask for. Deliberately a useful subset rather than
@@ -524,6 +535,12 @@ CHANNELS: dict[str, ChannelSpec] = {
 }
 
 
+#: The kinds whose hold time a house can set.
+HOLD_CHANNELS = frozenset(
+    kind for kind, spec in CHANNELS.items() if spec.model in (MODEL_PIR, MODEL_MMWAVE)
+)
+
+
 #: Never active: seeded idle all along, so it reads as never triggered.
 FAULT_SILENT = "silent"
 #: Unavailable: its entity starts offline (a repair after an hour); turn on
@@ -546,6 +563,11 @@ FAULT_LOSES_PRESENCE = "loses_presence"
 #: or radio on a timer): on top of its own use, for ``TIMER_SPANS``. What
 #: away mode (#584) is meant to see through in an empty house.
 FAULT_TIMER = "timer"
+#: Unavailable instead of idle: a TV or PC that drops off the network when it
+#: is switched off, so its entity never says ``off``.
+FAULT_UNAVAILABLE_WHEN_OFF = "unavailable_when_off"
+#: The kinds it makes sense for: things with a power switch.
+SWITCHED_OFF_CHANNELS = frozenset({"media", "desk", "appliance"})
 #: The local times a ``FAULT_TIMER`` sensor is on each day, as
 #: ``(hour, minute, hour, minute)``: mid-morning and early afternoon, when
 #: the family's house is often empty on weekdays.

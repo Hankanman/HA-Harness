@@ -55,7 +55,7 @@ is.
 | `<plugin>@latest` | Its newest release, pinned to the tag. |
 | `<plugin>@pre` | Its newest release of any kind, pre-releases included. |
 | `<plugin>@<tag>` | That release. |
-| `<plugin>@ref:<git ref>` | A branch, tag or commit of the checkout, extracted. A ref may contain `/` (`feature/x`). |
+| `<plugin>@ref:<git ref>` | A branch, tag or commit of the checkout, extracted and pinned to its commit. A ref may contain `/` (`feature/x`). It is your local branch: `new` warns if that is behind the remote branch it tracks, as last fetched. `@ref:origin/next` names the remote one. |
 | `<plugin>@<path>` | That directory, linked, as `@local` links the checkout. A path starts with `/`, `.` or `~`; anything else after the `@` is a release tag, even with a `/` in it. |
 | `path/to/custom_components/<domain>` | Any integration, linked as it is. A value is a path when what comes before any `@` contains `/` or starts with `.` or `~` (a plain directory name works when no plugin has it), and it must hold a `manifest.json`. The harness doesn't configure it: add it in the UI. It gets no house unless `--profile` asks for one. |
 | `none` | Nothing, even if `pyproject.toml` lists defaults. It stands alone: with another `--with` the build is refused. |
@@ -67,7 +67,9 @@ release's source archive. Downloads are cached under
 `~/.cache/harness/releases/`.
 
 Each instance records every integration's source and version in its
-`harness.json`, so a restored snapshot reinstalls the same code.
+`harness.json`. A restored snapshot reinstalls the same code for a release (by
+its tag) or a git ref (by its commit). A linked directory is linked again, so it
+runs whatever that directory holds now.
 
 ## `start`
 
@@ -107,7 +109,17 @@ harness info [--name NAME | --dir DIR]
 ```
 
 Whether it is running, its URL, profile, days, seed, time zone, and each
-integration's version and source.
+integration's version and source, to the commit:
+
+```text
+  aod           2026.12.2 (git ref next at 1a2b3c4d5e)
+  aod           2026.12.2 (local /code/aod/custom_components/area_occupancy, fix-x at 1a2b3c4d5e with uncommitted changes)
+```
+
+A linked directory in a git checkout shows the branch and commit it held when
+the instance last started (or was built). If its commit has changed since, or
+it has gained or lost uncommitted changes, `info` adds what the checkout is
+now: restart the instance to run that.
 
 ## `profiles`
 
@@ -198,6 +210,68 @@ Grade an entity per area against the occupancy the harness drove.
 
 See [Scoring](scoring.md).
 
+## `compare`
+
+```bash
+harness compare VERSION VERSION [VERSION ...] [--profile NAME_OR_FILE] [--days N] [--score-days N]
+                [--seeds N] [--seed N] [--until TIME] [--time-zone ZONE]
+                [--entity TEMPLATE] [--min-visit S] [--save FILE] [--keep]
+harness compare VERSION VERSION [VERSION ...] --scenario FILE
+                [--seeds N] [--seed N] [--time-zone ZONE] [--entity TEMPLATE] [--save FILE] [--keep]
+```
+
+Live the same days with two or more versions of an integration, over several
+seeds, and score them side by side. A `VERSION` is anything `new --with` takes:
+`aod@ref:main`, `aod@2026.12.1`, a path.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--profile`, `--days`, `--time-zone` | `family`, `14`, `Europe/London` | As for `new`. |
+| `--score-days N` | all of them | Score only the last `N` days. |
+| `--seeds N` | `3` | How many seeds, counting up from `--seed`. |
+| `--seed N` | `1234` | The first seed. |
+| `--until TIME` | the last full hour | When the days end. |
+| `--scenario FILE` | | Play this [scenario](scenarios.md#comparing-versions-over-it) in every version at once and score that. The house and the days come from the file. |
+| `--entity`, `--min-visit` | | As for `score`. |
+| `--save FILE` | | Write every seed's scores, and what was run, as JSON. |
+| `--keep` | | Keep the instances (`instances/compare-...`). |
+
+Plugins' options for `new` work here too. If a build fails, its instance is left
+to look into. See [Comparing two versions](scoring.md#comparing-two-versions).
+
+## `scenario`
+
+```bash
+harness scenario FILE [--with INTEGRATION ...] [--entity TEMPLATE] [--seed N]
+                 [--time-zone ZONE] [--keep]
+```
+
+Check a [scenario file](scenarios.md) and print it as a timeline. With `--with`,
+also play it in real time in an instance of its own, and show what the
+integration made of it.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--with INTEGRATION` | | What to play it against, as for `new`. Repeat for more. |
+| `--entity TEMPLATE` | the integration's | The entity to grade per area, as for `score`. |
+| `--seed N`, `--time-zone ZONE` | `1234`, `Europe/London` | For the days learnt first, as for `new`. |
+| `--keep` | | Keep the instance (`instances/scenario-...`), stopped. |
+
+Plugins' options for `new` work here too. Exits with status 2 if the file can't
+be used or the script can't be played as written; the instance is then left to
+look into.
+
+## `aod`
+
+```bash
+harness aod tracker [--name NAME | --dir DIR] [--area AREA] [--json]
+harness aod emissions [--name NAME | --dir DIR] [--area AREA] [--json]
+harness aod diff BEFORE.json AFTER.json [--min-change N] [--json]
+```
+
+Read what Area Occupancy Detection's room tracker has made of a house, from the
+bundled `aod` plugin. See [Reading its room tracker](plugins.md#reading-its-room-tracker).
+
 ## `snapshot`
 
 ```bash
@@ -233,6 +307,41 @@ harness restore SNAPSHOT [--name NAME | --dir DIR] [--force] [--port N]
 | `--no-start`, `--detach`, `--no-simulate` | | As for `new`. |
 
 See [Snapshots](history.md#snapshots).
+
+## `swap`
+
+```bash
+harness swap --to INTEGRATION [--name NAME | --dir DIR] [--wait SECONDS]
+             [--no-start] [--no-simulate]
+```
+
+Change the version of an integration the instance has, to see what a user goes
+through when they update it, or go back. `--to` takes what `--with` does, such as
+`aod@2026.12.4`, `aod@ref:next` or `aod@local`.
+
+It stops Home Assistant cleanly, puts the other code in place and starts it again.
+Only the integration's code and its notes in `harness.json` change: its stores, its
+config entry and the recorder are left as the old version saved them. After `--wait`
+seconds it reports the version of each config entry before and after and every error
+logged since the start, and leaves the instance running. An error counts as the
+integration's if it names it, or its traceback goes through its code. An integration that
+does something later, such as an hourly analysis, needs a longer wait.
+
+It exits with 1 if a config entry isn't loaded or the integration logged an error, so
+an update and the way back can be checked in CI:
+
+```bash
+harness new --with aod@2026.12.2 --days 14 --no-start
+harness swap --to aod@ref:next && harness swap --to aod@2026.12.2
+```
+
+If the new code can't be installed, or the swap is interrupted, the old code is put
+back. The old log is kept as
+`home-assistant.before-swap.log`. To keep the instance as it was, take a
+[`snapshot`](#snapshot) first.
+
+If the two versions need different Python packages, Home Assistant installs the new
+ones in the environment every instance shares.
 
 ## `tui`
 

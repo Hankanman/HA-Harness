@@ -22,7 +22,9 @@ class MirrorEntity(Entity):
     Spec keys (from the config entry): ``entity_id``, ``unique_id``,
     ``name``, ``device`` (a key of the entry's devices), ``knob`` (the
     helper), and optionally ``online`` (an ``input_boolean`` the entity is
-    unavailable without, for the offline fault) and ``device_class``.
+    unavailable without, for the offline fault), ``unavailable_at`` (a state
+    of the helper it is unavailable in, for a thing that drops off the
+    network when it is off) and ``device_class``.
     """
 
     _attr_should_poll = False
@@ -68,7 +70,10 @@ class MirrorEntity(Entity):
 
     @property
     def available(self) -> bool:
-        """Unavailable while an offline fault's switch is off."""
+        """Unavailable while a fault says so."""
+        gone_at = self._spec.get("unavailable_at")
+        if gone_at is not None and self.knob_state() in (gone_at, None):
+            return False
         if self._online is None:
             return True
         state = self.hass.states.get(self._online)

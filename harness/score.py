@@ -25,6 +25,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 import io
+from itertools import pairwise
 import json
 import logging
 import math
@@ -197,9 +198,14 @@ def read_truth(path: Path) -> Truth:
 
 
 def read_changes(
-    recorder: Path, entity_ids: Iterable[str]
+    recorder: Path, entity_ids: Iterable[str], *, stopped: Iterable[datetime] = ()
 ) -> dict[str, list[tuple[datetime, str]]]:
-    """Each entity's state changes from the recorder, oldest first."""
+    """Each entity's state changes from the recorder, oldest first.
+
+    Home Assistant doesn't record that it stopped, so an entity's last state
+    would seem to last until it was back. With the moments it had ``stopped``,
+    every entity is ``unavailable`` from then on instead.
+    """
     wanted = list(entity_ids)
     connection = sqlite3.connect(f"file:{recorder}?mode=ro", uri=True)
     try:
@@ -219,11 +225,15 @@ def read_changes(
         by_entity.setdefault(entity_id, []).append(
             (datetime.fromtimestamp(stamp, UTC), state)
         )
+    for changes in by_entity.values():
+        first = changes[0][0]
+        changes += [(at, "unavailable") for at in stopped if at > first]
+        changes.sort(key=lambda change: change[0])
     return by_entity
 
 
 def read_states(
-    recorder: Path, entity_ids: Iterable[str]
+    recorder: Path, entity_ids: Iterable[str], *, stopped: Iterable[datetime] = ()
 ) -> dict[str, tuple[list[Span], list[Span]]]:
     """Each entity's ``on`` and known (not unavailable) stretches from the recorder.
 
@@ -232,7 +242,9 @@ def read_states(
     """
     now = datetime.now(UTC)
     result: dict[str, tuple[list[Span], list[Span]]] = {}
-    for entity_id, changes in read_changes(recorder, entity_ids).items():
+    for entity_id, changes in read_changes(
+        recorder, entity_ids, stopped=stopped
+    ).items():
         on: list[Span] = []
         known: list[Span] = []
         for (at, state), following in zip(
@@ -245,6 +257,27 @@ def read_states(
                 on.append((at, until))
         result[entity_id] = (merge(on), merge(known))
     return result
+
+
+@dataclass(frozen=True, slots=True)
+class Tally:
+    """What an area's scores are worked out from, to add areas up exactly.
+
+    Attributes:
+        occupied: Seconds it was really occupied.
+        said: Seconds it said occupied.
+        both: Seconds both at once.
+        changes: Times it went on or off.
+        clear_lags: Every clear lag timed, in seconds.
+        detect_lags: Every detection lag timed, in seconds.
+    """
+
+    occupied: float
+    said: float
+    both: float
+    changes: int
+    clear_lags: tuple[float, ...]
+    detect_lags: tuple[float, ...]
 
 
 @dataclass(slots=True)
@@ -270,6 +303,12 @@ class AreaScore:
         clear_lag_p90: 90th percentile of the same.
         detect_lag_median: Median seconds to come on after someone arrived
             to an empty room.
+        detect_lag_p90: 90th percentile of the same.
+        missed_minutes: Minutes it didn't say occupied with someone there.
+        false_minutes: Minutes it said occupied with nobody there, clear lag
+            included (``phantom_hours`` leaves the first ten minutes out).
+        changes_per_day: Times it went on or off, per day scored.
+        tally: What these came from; not part of the JSON.
     """
 
     area: str
@@ -284,18 +323,48 @@ class AreaScore:
     clear_lag_median: float | None
     clear_lag_p90: float | None
     detect_lag_median: float | None
+    detect_lag_p90: float | None
+    missed_minutes: float
+    false_minutes: float
+    changes_per_day: float
+    tally: Tally = field(repr=False)
+
+    def to_json(self) -> dict[str, Any]:
+        """The scores alone, as printed and saved."""
+        found = asdict(self)
+        del found["tally"]
+        return found
+
+
+def quantile(values: Sequence[float], q: float) -> float | None:
+    """The nearest-rank quantile: the smallest value with ``q`` at or below it."""
+    if not values:
+        return None
+    ranked = sorted(values)
+    return ranked[min(len(ranked) - 1, max(0, math.ceil(q * len(ranked)) - 1))]
+
+
+def _median(values: Sequence[float]) -> float | None:
+    """The median, ``None`` of nothing."""
+    return statistics.median(values) if values else None
 
 
 def _clear_lag(
-    moment: datetime, status: Sequence[Span], limit: timedelta
+    moment: datetime,
+    status: Sequence[Span],
+    scored: Sequence[Span],
+    limit: timedelta,
 ) -> float | None:
     """Seconds the status stayed on after ``moment``, when it was on then.
 
     ``None`` if it was already off (it cleared before they left, which is a
-    false clear, not a lag) or stayed on past ``limit``.
+    false clear, not a lag), stayed on past ``limit``, or was still on when
+    the scored time broke off: nobody saw it clear.
     """
     for a, b in status:
         if a < moment <= b:
+            if not any(s_a <= b < s_b for s_a, s_b in scored):
+                return None
             lag = (b - moment).total_seconds()
             return lag if b - moment <= limit else None
     return None
@@ -358,8 +427,16 @@ def score_area(
     empty = subtract(scored, truth)
     status_off = subtract(scored, status)
     # Off while someone is there, having been on: a stretch that starts
-    # with the visit is the status being slow to notice (detection lag).
+    # with the visit is the status being slow to notice (detection lag). So is
+    # one that starts with the scored time, unless the status was on when that
+    # last broke off (Home Assistant stopped) in the same visit: it forgot.
     arrivals = {a for a, _ in truth}
+    on_until = {b for _, b in status}
+    for (_, broke_off), (resumed, _) in pairwise(truth):
+        if broke_off in on_until and any(
+            a < broke_off and resumed < b for a, b in merged
+        ):
+            arrivals.discard(resumed)
     clears = [
         (a, b)
         for a, b in intersect(truth, status_off)
@@ -372,7 +449,7 @@ def score_area(
     for index, (_, b) in enumerate(truth):
         if not any(s_a <= b < s_b for s_a, s_b in scored):
             continue
-        lag = _clear_lag(b, status, limit)
+        lag = _clear_lag(b, status, scored, limit)
         back = truth[index + 1][0] if index + 1 < len(truth) else None
         # Someone back before it cleared: there was no clear to time.
         if lag is not None and (back is None or b + timedelta(seconds=lag) < back):
@@ -384,13 +461,13 @@ def score_area(
         and (lag := _detect_lag(a, b, status, limit)) is not None
     ]
 
-    def quantile(values: list[float], q: float) -> float | None:
-        """The nearest-rank quantile: the smallest value with ``q`` at or below it."""
-        if not values:
-            return None
-        values = sorted(values)
-        return values[min(len(values) - 1, max(0, math.ceil(q * len(values)) - 1))]
-
+    # Where the scored time begins or ends the status didn't change: it was
+    # only first or last seen there.
+    changes = sum(
+        any(s_a < moment < s_b for s_a, s_b in scored)
+        for span in status
+        for moment in span
+    )
     days = total / 86400 if total else 0.0
     return AreaScore(
         area=area,
@@ -402,9 +479,16 @@ def score_area(
         false_clears=len(clears),
         false_clears_per_day=round(len(clears) / days, 2) if days else 0.0,
         phantom_hours=round(_seconds(phantom) / 3600, 2),
-        clear_lag_median=statistics.median(clear_lags) if clear_lags else None,
+        clear_lag_median=_median(clear_lags),
         clear_lag_p90=quantile(clear_lags, 0.9),
-        detect_lag_median=statistics.median(detect_lags) if detect_lags else None,
+        detect_lag_median=_median(detect_lags),
+        detect_lag_p90=quantile(detect_lags, 0.9),
+        missed_minutes=round((occupied - both) / 60, 1),
+        false_minutes=round((said - both) / 60, 1),
+        changes_per_day=round(changes / days, 2) if days else 0.0,
+        tally=Tally(
+            occupied, said, both, changes, tuple(clear_lags), tuple(detect_lags)
+        ),
     )
 
 
@@ -485,6 +569,7 @@ def score_instance(
     last_hours: float | None = None,
     min_visit_seconds: float = 0.0,
     missing: list[str] | None = None,
+    stopped: Sequence[datetime] = (),
 ) -> list[AreaScore]:
     """Grade every area of an instance.
 
@@ -499,6 +584,8 @@ def score_instance(
         missing: When given, an area whose entity has no history in the
             recorder (a mistyped ``--entity``) is left out and its entity
             id added here; otherwise it would score as all zeros.
+        stopped: When Home Assistant had stopped, if it did. The time until
+            it says something again isn't scored.
 
     Raises:
         FileNotFoundError: If it has no truth file or no recorder.
@@ -509,7 +596,9 @@ def score_instance(
     recorder = config_dir / "home-assistant_v2.db"
     if not recorder.is_file():
         raise FileNotFoundError(recorder)
-    states = read_states(recorder, [entity_for(slug) for slug, _ in areas])
+    states = read_states(
+        recorder, [entity_for(slug) for slug, _ in areas], stopped=stopped
+    )
     scores: list[AreaScore] = []
     for slug, name in areas:
         if missing is not None and entity_for(slug) not in states:
@@ -529,6 +618,40 @@ def score_instance(
             )
         )
     return scores
+
+
+def house_totals(scores: Sequence[AreaScore]) -> dict[str, float | None]:
+    """The house as a whole, by ``AreaScore`` field.
+
+    Accuracy is weighted by the hours scored. Recall and precision are of all
+    the areas' time together, and the lags of every visit in the house, so a
+    busy room counts for more than one nobody uses. The rest adds up. Empty
+    with no time scored.
+    """
+    hours = sum(s.hours for s in scores)
+    if not hours:
+        return {}
+    days = max(s.hours for s in scores) / 24
+    tallies = [s.tally for s in scores]
+    occupied = sum(t.occupied for t in tallies)
+    said = sum(t.said for t in tallies)
+    both = sum(t.both for t in tallies)
+    clear_lags = [lag for t in tallies for lag in t.clear_lags]
+    detect_lags = [lag for t in tallies for lag in t.detect_lags]
+    return {
+        "accuracy": sum((s.accuracy or 0.0) * s.hours for s in scores) / hours,
+        "recall": both / occupied if occupied else None,
+        "precision": both / said if said else None,
+        "false_clears_per_day": sum(s.false_clears for s in scores) / days,
+        "phantom_hours": sum(s.phantom_hours for s in scores),
+        "clear_lag_median": _median(clear_lags),
+        "clear_lag_p90": quantile(clear_lags, 0.9),
+        "detect_lag_median": _median(detect_lags),
+        "detect_lag_p90": quantile(detect_lags, 0.9),
+        "missed_minutes": (occupied - both) / 60,
+        "false_minutes": (said - both) / 60,
+        "changes_per_day": sum(t.changes for t in tallies) / days,
+    }
 
 
 def format_scores(scores: Sequence[AreaScore]) -> str:
@@ -555,20 +678,19 @@ def format_scores(scores: Sequence[AreaScore]) -> str:
         f"{seconds(s.clear_lag_p90):>8}{seconds(s.detect_lag_median):>8}"
         for s in scores
     )
-    hours = sum(s.hours for s in scores)
-    if hours:
-        weighted = sum((s.accuracy or 0.0) * s.hours for s in scores) / hours
-        clears = sum(s.false_clears for s in scores)
-        days = max(s.hours for s in scores) / 24
+    if house := house_totals(scores):
         lines.append("-" * len(header))
         lines.append(
-            f"{'all areas':<16}{'':>7}{'':>7}{weighted:>7.1%}{'':>8}{'':>7}"
-            f"{clears / days if days else 0:>9.2f}"
-            f"{sum(s.phantom_hours for s in scores):>10.2f}"
+            f"{'all areas':<16}{'':>7}{'':>7}{share(house['accuracy'], 7):>7}"
+            f"{share(house['recall'], 8):>8}{share(house['precision'], 7):>7}"
+            f"{house['false_clears_per_day']:>9.2f}{house['phantom_hours']:>10.2f}"
+            f"{seconds(house['clear_lag_median']):>10}"
+            f"{seconds(house['clear_lag_p90']):>8}"
+            f"{seconds(house['detect_lag_median']):>8}"
         )
     return "\n".join(lines)
 
 
 def scores_json(scores: Sequence[AreaScore]) -> str:
     """The scores as JSON, for comparing runs."""
-    return json.dumps([asdict(s) for s in scores], indent=2)
+    return json.dumps([s.to_json() for s in scores], indent=2)

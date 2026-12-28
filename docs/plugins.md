@@ -26,7 +26,7 @@ A plugin can:
 Plugins are found by name, in this order, later ones replacing earlier ones of
 the same name:
 
-1. the bundled ones: `aod`, and the harness's own parts (`household`,
+1. the bundled ones: `aod`, `bermuda`, and the harness's own parts (`household`,
    `devices`, `backfill`);
 2. the `harness.plugins` entry-point group of installed packages;
 3. `[tool.harness.plugins]` in the `pyproject.toml` of the directory the
@@ -130,13 +130,14 @@ In the order the harness calls them:
 | Hook | When | Does |
 | --- | --- | --- |
 | `profiles() -> list[Profile]` | Every command, at start-up | Houses to add to `--profile` and `harness profiles`. A name already taken is an error. |
-| `add_build_arguments(parser)` | Building the command line | Add options to `new`. Read them back from `context.options`. |
+| `add_build_arguments(parser)` | Building the command line | Add options to `new` and `compare`. Read them back from `context.options`. |
 | `add_commands(subparsers, available)` | Building the command line | Add commands of your own. `harness.cli.add_target_arguments` and `add_build_arguments` give them the standard options. |
 | `add_command_arguments(command, parser)` | Building the command line | Add options to one of the harness's commands; called with `"new"`, `"start"` and `"score"`. |
 | `local_path(project) -> Path \| None` | Resolving `--with` | Where the integration's code is in a checkout. Defaults to `custom_components/<domain>` if it holds a `manifest.json`. |
 | `configure(context) -> Configured` | Building, after the code is installed, before anything is written | Return the config entries to seed, notes to keep and `configuration.yaml` sections to add. |
 | `seed_history(context, histories, meta) -> dict[str, int] \| None` | `new --seed-db` only | Write the generated history straight into the integration's store; return rows written per table, or `None` if it can't. No bundled plugin implements it. |
 | `after_create(instance, context)` | The instance is on disk and its backfill has been lived; not yet started | Anything else. |
+| `before_start(config_dir)` | Just before every start | Refuse to start an instance that isn't safe to. |
 | `wait_until_ready(instance, meta) -> str` | Every start | Block until the integration has set up; return a short status for the start report. The default waits for the entry in `meta["entry_id"]`, or any entry of the domain, to leave the setup states. |
 | `occupancy_entity(area_slug) -> str \| None` | `score` without `--entity` | The entity whose `on` means the area is occupied. The first installed plugin that names one is used. |
 | `after_command(command, args, instance) -> int` | After `score` | Act on options you added; a non-zero return fails the command. |
@@ -150,7 +151,7 @@ What `configure`, `seed_history` and `after_create` are told:
 | Field | Meaning |
 | --- | --- |
 | `config_dir` | The instance directory. |
-| `profile` | The `Profile` being built (`harness.profiles`): its `areas`, each with `slug`, `name`, `purpose`, `floor`, `adjacent` and sensor channels, and its `household`, if any. |
+| `profile` | The `Profile` being built (`harness.profiles`): its `areas`, each with `slug`, `name`, `purpose`, `floor`, `adjacent` and sensor channels, its `household`, if any, and its `integrations`: what a [profile file](houses.md#for-an-integration) asks of each plugin by name, for `configure` to check and use. |
 | `code_dir` | The installed integration's code, `custom_components/<domain>`, whatever its source. Read its `const.py` or `manifest.json` here to decide what shape of entry to write. |
 | `options` | Every parsed command-line option (`vars(args)`). |
 | `time_zone`, `days`, `seed`, `until` | As given to `new`. |
@@ -168,7 +169,9 @@ What `configure`, `seed_history` and `after_create` are told:
 
 `harness.profiles.area_entities(area)` gives every mock entity id in an area by
 channel (`{"motion": ["binary_sensor.kitchen_motion_1", ...], ...}`), which is
-what most integrations are configured with. The household's people have
+what most integrations are configured with.
+`harness.profiles.shared_entities(profile, area)` gives, the same way, the sensors of
+other rooms that a house [shares](house-model.md#shared-sensors) with it. The household's people have
 `person.<id>` entities and sleep sensors: see `harness.mock_config.person_entity`
 and `sleep_entity`, and [The simulated house](house-model.md#the-households-devices)
 for the full list.
@@ -179,13 +182,38 @@ for the full list.
 configured for the profile: one area per room pointed at its mock sensors,
 adjacency from the profile, Wasp in Box on bathrooms, and the household's
 people set up for sleep detection (everyone with a sleep sensor whose bedroom
-the profile has an area for). Away mode is pointed at the household's
-vacation switch only in a profile named `family`.
+the profile has an area for). Away mode is pointed at the entity the profile
+[names](houses.md#for-an-integration), or at the household's vacation switch in a
+profile named `family`.
 
 It reads the entry version from the installed code's `const.py` and writes
 versions 20 and 21 (releases from 2026.11 on); it refuses others rather than
 half-configure them. Each area's `binary_sensor.<area>_occupancy_status` is
 what `score` grades.
+
+### Reading its room tracker
+
+```bash
+harness aod tracker --name dev                     # is it in charge yet, and of what
+harness aod emissions --name dev --area lounge     # what it has learned
+harness aod emissions --name dev --json > before.json
+harness aod diff before.json after.json            # what a change did to it
+```
+
+- **`tracker`** shows, for each area, whether the room tracker is engaged and why not,
+  its thresholds, and which kind it took each sensor for and why. It reads the
+  integration's diagnostics, so the instance has to be running.
+- **`emissions`** shows how often it has learned each sensor is on: in each state of
+  the room, by day or night, and by what the sensor said a moment before. The
+  diagnostics don't have these, so they come from its private store, which works on a
+  stopped instance and can lag a running one. A release that stores them differently is
+  refused rather than misread.
+- **`diff`** compares two files saved with `--json` by the same command, from any two
+  instances. It leaves out numbers that moved by less than `--min-change` (0.005).
+
+`--name`, `--dir`, `--area` and `--json` work on both of the first two.
+
+### Beside your own integration
 
 Installed next to your own integration, it gives a house with an occupancy
 sensor in every room:
@@ -193,6 +221,35 @@ sensor in every room:
 ```bash
 harness new --with aod@latest --with path/to/custom_components/my_thing
 ```
+
+## The bundled `bermuda` plugin
+
+```bash
+harness new --with aod --with bermuda
+```
+
+A stand-in for [Bermuda BLE Trilateration](https://github.com/agittins/bermuda), for an
+integration that reads which room each phone is in. It has Bermuda's domain, unique ids,
+names and attributes (checked against v0.8.7), and needs no Bluetooth: a `bluetooth` of
+the harness's own takes the place of Home Assistant's in the instance, so the computer's
+real adapter is never used. Home Assistant leaves that out in safe mode, so `start`
+refuses to start such an instance in it.
+
+- **Receivers.** One in every room, each a device of the `bluetooth` integration.
+- **Phones.** One device per resident with a phone, with an Area sensor and a tracker,
+  which their `person` uses too. The room is that of their `sensor.<id>_area`
+  ([what it gets wrong](house-model.md#the-households-devices)), so it lags and slips
+  next door in the same way.
+- **Distances.** From each phone to each receiver, disabled until you enable them, as
+  Bermuda's are. They are measured every ten seconds: 2 m in the same room and 4 m more
+  for each doorway between. `--bermuda-noise` sets the spread of the error (0.4 by
+  default, 0 for exact), half of it shared by every receiver. A phone in no known room
+  has no distances.
+- **Options.** Configure, then Select devices, chooses the phones tracked.
+
+It leaves out Bermuda's floor, nearest-receiver and diagnostic sensors. Two receivers
+sharing an address, a receiver going quiet, and a phone left behind are not covered yet.
+`compare` installs only the versions it compares, so it can't have this beside them.
 
 ## The harness's parts
 

@@ -160,6 +160,64 @@ PIRs), the bathroom (where a shower screen blinds a PIR), the parents'
 bedroom and, slow, the study. The children's rooms have PIRs only. The
 living room's first PIR and its mmWave are one device, a multisensor.
 
+### Shared sensors
+
+One sensor can belong to two rooms: a PIR at an open doorway, or one that looks
+across a kitchen-diner.
+
+```yaml
+kitchen:
+  sensors: {motion: 1}
+dining_room:
+  sensors: {}
+  shares: [kitchen.motion_1]
+```
+
+There is still one sensor. It sees what happens in its own room, the kitchen, and an
+integration set up for the dining room is given it as well, as if you had picked the
+same entity twice. Truth and scoring don't change: each room is occupied when someone
+is in it. While only the dining room is in use, the sensor stays off.
+
+### Hold times
+
+A PIR stays on for 45 seconds after each detection, and an mmWave for 30 seconds
+after the room empties (`mmwave_slow` for ten minutes). Real ones range from a few
+seconds to several minutes, and an integration may tell kinds of sensor apart by
+it. A room can set its own, in seconds:
+
+```yaml
+hall:
+  sensors: {motion: 3, mmwave: 1}
+  hold:
+    motion: {from: 5, to: 240}    # each of them its own, somewhere in between
+    motion_2: 10                  # but this one exactly
+    mmwave: 120
+```
+
+A range is drawn from the sensor's own name, so a sensor has the same hold in
+every run and under every seed. Changing one sensor's hold leaves every other
+sensor's history as it was.
+
+### Untidy sensors
+
+Every sensor is named after its room and kind, and says what it is with a device
+class. In a real home many don't: they keep the name they were paired with, have no
+class, or have one that says little. An integration that tells kinds of sensor apart
+by either gets no help from those. A room can describe them:
+
+```yaml
+hall:
+  sensors: {motion: 2, mmwave: 1}
+  metadata:
+    motion_1: {name: Sensor 3, device_class: none}
+    motion_2: {device_class: occupancy}
+    mmwave_1: {name: Hall sensor}
+```
+
+`device_class` is `none`, or for a binary sensor any of Home Assistant's classes. The
+name is the entity's, and its device's unless `devices` groups it with others. The
+entity id stays `binary_sensor.hall_motion_1`, and so does what the sensor does.
+
 ### Faults
 
 Any sensor can be made to misbehave with a `faults` entry on its room:
@@ -179,6 +237,7 @@ kitchen:
 | `flapping` | Bursts of on/off every few seconds for a few minutes, a couple of times a day. |
 | `loses_presence` | Reports nobody there for two to ten minutes at a time, about every other hour the room is occupied. It only removes what the sensor reported, so it never comes on in an empty room. |
 | `timer` | Also comes on by itself 09:30-11:00 and 13:30-15:00 every day, whoever is home: a TV on a timer, for away mode to see through. |
+| `unavailable_when_off` | `unavailable` whenever it would say `off`: a TV or PC that drops off the network when it is switched off. For `media`, `desk` and `appliance`. |
 
 `family` ships with three: the kitchen's second motion sensor drops out, the
 dishwasher (appliance 3) sticks on, and the living room's media is on a timer.
@@ -192,6 +251,49 @@ only takes `silent`, `offline` and `dropouts`; the loader refuses the other
 kinds for it, and an `index` past the room's count of that sensor, rather than
 ignore them. The live simulation doesn't drive `silent` or `offline` sensors
 at all; it drives the others with their faults.
+
+A dead sensor is `silent` (it never fires) or `offline` (it is there but
+unavailable). A room whose only PIR has died, next to one that works:
+
+```yaml
+hall:
+  sensors: {motion: 1}
+  faults: [{sensor: motion, kind: silent}]
+kitchen:
+  sensors: {motion: 1}
+```
+
+A phone can drop off too. With `phone_unavailable_when_away: true` on a
+[person](houses.md#people-visitors-and-pets), their tracker and their `<name> Area` sensor are
+`unavailable` while the phone is away instead of saying so. Their `person` entity,
+which follows the tracker, is then `unknown` rather than `not_home`, as Home
+Assistant makes it.
+
+### Downtime
+
+Home Assistant isn't always on. It can be off overnight, or down for five minutes
+while it updates, and the house carries on without it. A profile says when, in the
+house's own time:
+
+```yaml
+downtime:
+  - {from: 01:00, to: 06:30}               # every night
+  - {from: 13:00, to: 13:05, chance: 0.2}  # one day in five
+```
+
+The history an instance lives then stops Home Assistant at those times and starts it
+again, with every sensor as the house has left it by then. What happened in between
+is in no recorder and no integration saw it. `harness score` leaves that time out,
+because there was nothing to answer.
+
+- The days a `chance` picks depend on the seed and the date.
+- An outage the history would begin in is left out, and one it would end in is cut
+  short: an instance is always up when its history is done.
+- `backfill.log` holds the warnings and errors of the whole history.
+  `home-assistant.log` starts afresh each time Home Assistant does.
+- It applies to the history only. The live simulation never stops Home Assistant, and
+  nor does `--seed-db`. To restart it at an exact moment, use a
+  [scenario](scenarios.md#restarts).
 
 ## The mock devices
 

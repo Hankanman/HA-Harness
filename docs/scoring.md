@@ -57,19 +57,76 @@ writes were lost), `score` warns that it is holding each area's last state.
 | `detect` | Median time to come on after someone walked into an empty room it showed as empty, counting only an `on` during that visit (0 if it came on at that moment). A room it already showed occupied, or one it only noticed after they left, adds no sample; over two hours is left out. |
 
 The `all areas` row weights `acc` by hours, adds up `phantom h`, and gives
-`clears/d` for the house as a whole.
+`clears/d` for the house as a whole. Its `recall` and `prec` are of all the
+areas' time together, and its lags are over every visit in the house, so a busy
+room counts for more than one nobody uses.
 
 `--json` prints one object per area with `area`, `hours`, `occupied_hours`,
 `accuracy`, `recall`, `precision` (fractions, 0 to 1, or `null` where there is
 nothing to divide by: recall for an area never occupied, precision for an
 entity that never said occupied, shown as `-` in the table), `false_clears`,
 `false_clears_per_day`, `phantom_hours`, and `clear_lag_median`,
-`clear_lag_p90` and `detect_lag_median` (seconds, or `null`).
+`clear_lag_p90`, `detect_lag_median` and `detect_lag_p90` (seconds, or `null`).
+It also has three the table has no room for, which [`compare`](#comparing-two-versions)
+shows:
+
+| Key | Meaning |
+| --- | --- |
+| `missed_minutes` | Minutes someone was there and it didn't say so. |
+| `false_minutes` | Minutes it said occupied with nobody there, clear lag included. |
+| `changes_per_day` | Times a day it went on or off. |
 
 ## Comparing two versions
 
-Build each with the same `--seed` and `--until`, so they live identical
-histories, then score both:
+`compare` puts two or more versions through the same days, over several seeds,
+and scores them side by side:
+
+```bash
+harness compare aod@ref:main aod@ref:next --days 14 --score-days 7 --seeds 5 --save result.json
+```
+
+Each version is named as `new --with` takes it. For every seed each version
+gets a fresh instance, lives the same days, is scored and is deleted. That is
+versions × seeds full builds, one after another, so try it with few days and
+one seed first.
+
+The table gives each figure as the mean over the seeds, with the lowest and
+highest. Every version after the first also gets a change column. It is worked
+out seed by seed, since the same seed is the same household on the same days,
+and then averaged. A change that keeps its sign across the seeds says far more
+than one that doesn't: seeds usually differ from each other by more than the
+versions do.
+
+Very small changes may be no change at all. The sensors do exactly the same
+thing for each version, but an integration with timers of its own needn't repeat
+itself to the second. To see how much one varies by itself, compare a commit
+with itself under two names (`aod@ref:next` and `aod@ref:<its hash>`): one run of
+Area Occupancy Detection moved lags by up to 9 seconds and shares by up to 0.1
+points. A near miss can also tip over a threshold, so don't read much into one
+seed.
+
+`--score-days N` scores only the last `N` days and leaves the ones before for
+the integration to learn from. Without it everything is scored, the days before
+it had learned anything included.
+
+`--save FILE` writes every seed's scores for every area, with what is needed to
+run it again: the command, each version's source and commit, the Home Assistant
+and harness versions, the seeds, the days lived and scored, and the text of a
+profile file. It is rewritten after each seed, so a run that fails late still
+has the seeds before it.
+
+Compare commits (`@ref:`) or releases rather than `@local`: a linked checkout
+that is edited part-way through gives seeds that ran different code. `compare`
+warns when the checkout's commit changes, but can't see a second edit to files
+that already had uncommitted changes.
+
+To compare them over one fixed situation instead of days drawn at random, give it
+a [scenario](scenarios.md#comparing-versions-over-it) with `--scenario FILE`.
+
+### By hand
+
+To look into two instances yourself, build each with the same `--seed` and
+`--until`, so they live identical histories, then score both:
 
 ```bash
 harness new --name a --with my_thing@2026.11.0 --seed 7 --until 2026-12-01T00:00:00+00:00 --no-start

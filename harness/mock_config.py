@@ -23,9 +23,11 @@ buried in missing-dependency errors for integrations nobody is testing.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Generator, Iterable, Mapping
+import contextlib
 from datetime import UTC, datetime
 from math import ceil
+from pathlib import Path
 from typing import Any
 
 import yaml
@@ -33,6 +35,7 @@ import yaml
 from .profiles import (
     CHANNELS,
     FAULT_OFFLINE,
+    FAULT_UNAVAILABLE_WHEN_OFF,
     FAULTS_WITH_ONLINE,
     AreaSpec,
     ChannelSpec,
@@ -361,6 +364,8 @@ def device_spec(profile: Profile) -> dict[str, Any]:
             spec = CHANNELS[channel]
             for index in range(1, count + 1):
                 key = area.device_key(channel, index)
+                given = area.metadata.get(f"{channel}:{index}", {})
+                name = given.get("name") or _friendly(area, channel, index)
                 model = DEVICE_MODELS[channel]
                 if key in devices:
                     if model not in devices[key]["model"]:
@@ -371,7 +376,7 @@ def device_spec(profile: Profile) -> dict[str, Any]:
                         "name": (
                             f"{area.name} Multisensor {key.rsplit('_', 1)[1]}"
                             if shared
-                            else _friendly(area, channel, index)
+                            else name
                         ),
                         "model": model,
                         "manufacturer": "Harness",
@@ -381,22 +386,44 @@ def device_spec(profile: Profile) -> dict[str, Any]:
                     "platform": spec.domain,
                     "entity_id": entity_id(area, channel, index),
                     "unique_id": f"{area.slug}_{channel}_{index}",
-                    "name": _friendly(area, channel, index),
+                    "name": name,
                     "device": key,
                     "knob": knob_entity(area, channel, index),
                 }
-                if spec.device_class:
-                    entity["device_class"] = spec.device_class
+                if device_class := given.get("device_class", spec.device_class):
+                    entity["device_class"] = device_class
                 if spec.unit:
                     entity["unit"] = spec.unit
                 if spec.numeric is not None:
                     entity["decimals"] = spec.numeric.decimals
+                if area.fault(channel, index) == FAULT_UNAVAILABLE_WHEN_OFF:
+                    entity["unavailable_at"] = spec.idle_state
                 if area.fault(channel, index) in FAULTS_WITH_ONLINE:
                     entity["online"] = (
                         f"input_boolean.{online_knob(area, channel, index)}"
                     )
                 entities.append(entity)
     return {"devices": devices, "entities": entities}
+
+
+def built_entities(profile: Profile) -> set[str]:
+    """Every entity id a house has that an integration could be pointed at.
+
+    The mock sensors, the helpers that move them, and the household's
+    presence sensors.
+    """
+    found = {entity["entity_id"] for entity in device_spec(profile)["entities"]}
+    for domain, helpers in _helpers(profile).items():
+        found |= {f"{domain}.{object_id}" for object_id in helpers}
+    if profile.household is not None:
+        # Slow to import, and only a build that asks needs it.
+        from homeassistant.util import slugify  # noqa: PLC0415
+
+        found |= {
+            f"binary_sensor.{slugify(sensor['name'])}"
+            for sensor in _household_sensors(profile)
+        }
+    return found
 
 
 def _template_entities(profile: Profile) -> list[dict[str, Any]]:
@@ -419,6 +446,10 @@ def _template_entities(profile: Profile) -> list[dict[str, Any]]:
             "name": f"{person.name} Area",
             "unique_id": f"person_{person.slug}_area",
             "state": f"{{{{ states('{room_knob(person)}') }}}}",
+            # The room goes first as they leave, a little before the phone does.
+            **_while_home(
+                person, f" and not is_state('{room_knob(person)}', '{ROOM_AWAY}')"
+            ),
         }
         for person in profile.household.people
         if person.phone
@@ -451,6 +482,13 @@ def _template_entities(profile: Profile) -> list[dict[str, Any]]:
     return blocks
 
 
+def _while_home(person: Person, also: str = "") -> dict[str, str]:
+    """When a phone's entities are available, for one that drops off when away."""
+    if not person.phone_unavailable_when_away:
+        return {}
+    return {"availability": f"{{{{ is_state('{phone_knob(person)}', 'on'){also} }}}}"}
+
+
 def _phone_trackers(profile: Profile) -> list[dict[str, Any]]:
     """A template device tracker per phone, in the home zone while its helper is on."""
     assert profile.household is not None
@@ -462,6 +500,7 @@ def _phone_trackers(profile: Profile) -> list[dict[str, Any]]:
                 f"{{{{ ['zone.home'] if is_state('{phone_knob(person)}', 'on') "
                 "else [] }}"
             ),
+            **_while_home(person),
         }
         for person in profile.household.people
         if person.phone
@@ -690,3 +729,37 @@ def render(
         "# mirrors an input helper. Flip the input_boolean / input_select /\n"
         "# input_number / input_button to move what the integration sees.\n\n"
     ) + body
+
+
+@contextlib.contextmanager
+def starting_with(config_dir: Path, helpers: Mapping[str, str]) -> Generator[None]:
+    """Have an instance's helpers start in these states, while in this block.
+
+    Most have a fixed state to start in, so without this a sensor that was on
+    when Home Assistant stopped would come back off.
+    """
+    path = config_dir / "configuration.yaml"
+    original = path.read_text(encoding="utf-8")
+    config = yaml.safe_load(original)
+    for entity, state in helpers.items():
+        domain, name = entity.split(".", 1)
+        if (helper := config.get(domain, {}).get(name)) is not None:
+            helper["initial"] = float(state) if domain == "input_number" else state
+    try:
+        _ = path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+        yield
+    finally:
+        _ = path.write_text(original, encoding="utf-8")
+
+
+def helper_states(states: Iterable[tuple[str, str]]) -> dict[str, str]:
+    """The helpers that keep a state, of every ``(entity, state)`` there is.
+
+    A button doesn't: its state is only its last press.
+    """
+    return {
+        entity: state
+        for entity, state in states
+        if entity.startswith(("input_boolean.", "input_number.", "input_select."))
+        and state not in ("unavailable", "unknown")
+    }

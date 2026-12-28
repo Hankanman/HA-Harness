@@ -1,0 +1,10 @@
+{
+  "domain": "bluetooth",
+  "name": "Bluetooth (harness stand-in)",
+  "codeowners": [],
+  "config_flow": true,
+  "documentation": "https://github.com/Hankanman/HA-Harness",
+  "iot_class": "calculated",
+  "requirements": [],
+  "version": "1.0.0"
+}
