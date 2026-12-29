@@ -61,7 +61,8 @@ def test_rooms_a_role_does_not_know_are_used_once_listed(role: str) -> None:
         assert before.get(room, 0) == 0
         assert after[room] > 0.1
     # Beside the rooms it does know, not instead of them.
-    assert after["den"] < after["living_room"]
+    for room in ("living_room", "kitchen", "bedroom"):
+        assert after[room] > before[room] / 3
     assert after["shower"] < after["den"]
 
 
