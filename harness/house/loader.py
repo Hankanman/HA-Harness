@@ -21,6 +21,7 @@ directory, or pass the file to ``harness new --profile``.
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping
+from dataclasses import replace
 from datetime import time
 from pathlib import Path
 import random
@@ -31,6 +32,8 @@ import yaml
 
 from ..downtime import Downtime
 from ..household import (
+    ALSO_USED,
+    ANY_ROOM,
     CLEANER,
     DOG,
     ELSEWHERE,
@@ -709,6 +712,27 @@ def load_text(text: str, source: str = "profile", *, thorough: bool = True) -> P
         ) from None
 
 
+def _uses(
+    person: Person, rooms: Mapping[str, AreaSpec | None], places: Mapping[str, str]
+) -> Person:
+    """Someone on a built-in role, using rooms the role doesn't know as well."""
+    if person.plan is not None or person.weights is not None:
+        return person
+    # The role's own rooms keep the role's weights.
+    known = {person.bedroom, *places.values()}
+    found = {
+        room: ALSO_USED.get(area.purpose, ANY_ROOM) if area else ANY_ROOM
+        for room, area in rooms.items()
+        if room not in known
+    }
+    return replace(
+        person,
+        also_used={room: weight for room, (weight, _) in found.items()},
+        dwell_minutes={room: minutes for room, (_, minutes) in found.items()}
+        | person.dwell_minutes,
+    )
+
+
 def _check_neighbours(areas: Mapping[str, AreaSpec]) -> None:
     """Rooms named as adjacent or covered by wifi are other rooms of the house."""
     for area in areas.values():
@@ -852,7 +876,9 @@ def _profile(data: Mapping[str, Any], *, thorough: bool = True) -> Profile:
         raise ProfileError(f"rooms: only one entrance (got {', '.join(entrances)})")
 
     layout = _mapping(data.get("layout", {}), "layout")
-    _keys(layout, "layout", {"places", "doors", "shut_to_pets", "unsensored"})
+    _keys(
+        layout, "layout", {"places", "doors", "shut_to_pets", "unsensored", "also_used"}
+    )
     # Rooms people use that have no sensors (a pantry, a utility room).
     spaces: dict[str, Any] = dict(areas)
     for n, extra in enumerate(layout.get("unsensored", ())):
@@ -880,6 +906,13 @@ def _profile(data: Mapping[str, Any], *, thorough: bool = True) -> Profile:
         for n, room in enumerate(layout.get("shut_to_pets", ()))
     )
 
+    also_used = {
+        _place(room, f"layout.also_used[{n}]", spaces): areas.get(str(room))
+        for n, room in enumerate(
+            _names(layout.get("also_used", []), "layout.also_used")
+        )
+    }
+
     integrations = {
         str(plugin): _mapping(asked, f"integrations.{plugin}")
         for plugin, asked in _mapping(
@@ -898,7 +931,14 @@ def _profile(data: Mapping[str, Any], *, thorough: bool = True) -> Profile:
         )
 
     downtime = _downtime(data.get("downtime", []), "downtime")
-    residents = people("people", "resident")
+    residents = tuple(
+        _uses(person, also_used, places) for person in people("people", "resident")
+    )
+    if also_used and not any(person.also_used for person in residents):
+        raise ProfileError(
+            "layout.also_used: only for people with a role and no weights of their "
+            "own; put the rooms in their weights instead"
+        )
     if not residents:
         # No one lives there: each room follows its own ``occupancy`` instead.
         if "people" in data or "visitors" in data or "pets" in data:

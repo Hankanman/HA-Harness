@@ -186,7 +186,43 @@ def _period(hour: float) -> str:
     return "late"
 
 
+#: How likely a room is that a role doesn't know (``Person.also_used``), by its
+#: purpose, beside the few points a role gives a kitchen, and the mean minutes
+#: per stay there. A room of another purpose goes by ``ANY_ROOM``.
+ALSO_USED: dict[str, tuple[float, float]] = {
+    "social": (1.5, 40.0),
+    "eating": (1.0, 25.0),
+    "food_prep": (1.0, 14.0),
+    "working": (0.5, 50.0),
+    "bathroom": (0.5, 7.0),
+    "utility": (0.3, 8.0),
+    "garage": (0.2, 15.0),
+    "sleeping": (0.15, 10.0),
+}
+ANY_ROOM = (0.3, 10.0)
+
+#: How much less they are used late in the evening.
+_LATE = 0.3
+
+
 def _weights_for(person: Person) -> dict[str, dict[str, float]]:
+    """How likely each place is for someone, by the time of day."""
+    weights = _role_weights(person)
+    if not person.also_used:
+        return weights
+    return {
+        when: {
+            **{
+                room: weight * (_LATE if when == "late" else 1)
+                for room, weight in person.also_used.items()
+            },
+            **table,
+        }
+        for when, table in weights.items()
+    }
+
+
+def _role_weights(person: Person) -> dict[str, dict[str, float]]:
     if person.weights is not None:
         return person.weights
     if person.role in (OFFICE_PARENT, SCHOOL_RUN_PARENT):
