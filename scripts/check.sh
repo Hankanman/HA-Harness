@@ -20,7 +20,7 @@ if grep -n "No module named" instances/boot/home-assistant.log; then
   exit 1
 fi
 uv run harness destroy --name boot
-# `harness.export` works a home out without Home Assistant: hold it to what
+# `harness export` works a home out without Home Assistant: hold it to what
 # homes lived through Home Assistant record.
 uv run python scripts/check_export.py
 uv build

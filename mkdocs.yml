@@ -50,6 +50,7 @@ nav:
       - History: history.md
       - Scoring: scoring.md
       - Scenarios: scenarios.md
+      - Exporting homes: export.md
       - Putting your integration in: plugin-walkthrough.md
       - Plugins: plugins.md
   - Working on it:

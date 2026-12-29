@@ -2,8 +2,8 @@
 
 Asking for a profile (``new --profile``), or for anything that needs a
 lived-in house, installs this and the mock devices it moves. Its commands are
-the ones that need a house: ``simulate``, ``score``, ``compare``, ``scenario``
-and ``profiles``.
+the ones that need a house: ``simulate``, ``score``, ``compare``, ``scenario``,
+``export`` and ``profiles``.
 """
 
 from __future__ import annotations
@@ -33,6 +33,7 @@ from .. import (
     washing,
 )
 from ..client import Client
+from ..export import command as export_command
 from ..instance import Instance
 from ..instance.base import MARKER
 from ..profiles import DEFAULT_PROFILE, PROFILES
@@ -624,7 +625,7 @@ class Household(Plugin):
     requires = ("devices",)
 
     def add_commands(self, subparsers: Any, available: Mapping[str, Plugin]) -> None:
-        """Add ``simulate``, ``score``, ``compare``, ``scenario`` and ``profiles``."""
+        """Add the commands that need a house."""
         sim = subparsers.add_parser(
             "simulate",
             help="drive a running instance's sensors in real time, following each "
@@ -780,6 +781,8 @@ class Household(Plugin):
         for plugin in available.values():
             plugin.add_build_arguments(script)
         script.set_defaults(func=cmd_scenario)
+
+        export_command.add_command(subparsers)
 
         profiles = subparsers.add_parser("profiles", help="list the available profiles")
         profiles.set_defaults(func=cmd_profiles)
