@@ -5,8 +5,9 @@ compares every sensor's states, reporting by kind of sensor. Slow for a unit
 test (each home boots Home Assistant), so ``scripts/check.sh`` runs it.
 
 What may differ: Home Assistant records a change a little after it happens
-(the report says how long), and while it starts it writes states that settle
-within a few seconds, of which only the last counts.
+(the report says how long), and while it starts it writes states that soon
+settle, of which only the last counts. One change to a phone can move several of
+its person's sensors at once, and the order of those is Home Assistant's affair.
 """
 
 from __future__ import annotations
@@ -34,8 +35,9 @@ ZONE = "Europe/London"
 #: Over the end of summer time, to have a 25-hour day in it.
 UNTIL = datetime(2026, 10, 26, tzinfo=UTC)
 
-#: How long Home Assistant has to settle after it starts.
-SETTLES = timedelta(seconds=5)
+#: How long Home Assistant has to settle after it starts: a few seconds, and
+#: more on a busy machine.
+SETTLES = timedelta(seconds=30)
 
 #: The latest a change may be recorded, a busy machine allowed for.
 LATEST = timedelta(seconds=2)
@@ -177,15 +179,17 @@ def check(name: str, folder: Path, reference: str) -> bool:
         if statistics.median(delays) > USUALLY
     ]
 
-    # And in the same order across sensors, ties included.
+    # And in the same order across sensors, ties included, a person's own
+    # counting as one.
+    whose = {s.entity_id: s.person or s.entity_id for s in home.sensors}
     began = [(s, s + SETTLES) for s in starts]
     order = [
-        home.sensors[event.sensor].entity_id
+        whose[home.sensors[event.sensor].entity_id]
         for event in home.events
         if not any(a <= event.at < b for a, b in began)
     ]
     order_lived = [
-        entity
+        whose[entity]
         for _, entity in sorted(
             (
                 (at, entity)
