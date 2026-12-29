@@ -37,6 +37,7 @@ from astral.sun import elevation
 from ..timeline import LATITUDE, LONGITUDE
 
 if TYPE_CHECKING:
+    from ..house.channels import ChannelSpec
     from .model import AreaHistory
 
 #: How often the room is stepped, and how often a sensor reports.
@@ -174,22 +175,32 @@ def _relax(value: float, target: float, minutes: float) -> float:
 def _reports(
     values: Sequence[tuple[datetime, float]],
     rng: random.Random,
+    spec: ChannelSpec,
     noise: float,
     decimals: int,
     extra: set[datetime] | None = None,
 ) -> list[tuple[datetime, float]]:
-    """Readings every ``REPORT_EVERY`` (and at ``extra`` moments), with noise."""
+    """Readings every ``REPORT_EVERY`` (and at ``extra`` moments).
+
+    With the sensor's own noise and drift, or ``noise`` and none.
+    """
+    if spec.noise is not None:
+        noise = spec.noise
     readings = []
     last: datetime | None = None
     for moment, value in values:
         due = last is None or moment - last >= REPORT_EVERY
         if due or (extra and moment in extra):
+            if spec.drift is not None:
+                value += spec.drift.at(moment)
             readings.append((moment, round(value + rng.gauss(0, noise), decimals)))
             last = moment
     return readings
 
 
-def co2(history: AreaHistory, rng: random.Random) -> list[tuple[datetime, float]]:
+def co2(
+    history: AreaHistory, rng: random.Random, spec: ChannelSpec
+) -> list[tuple[datetime, float]]:
     """CO2 in ppm: breathed in by the room's people, cleared by air changes."""
     head_count = household_presence(history)
     window = _spans_at(_sensor_spans(history, "window") or [])
@@ -203,11 +214,11 @@ def co2(history: AreaHistory, rng: random.Random) -> list[tuple[datetime, float]
         hours = STEP.total_seconds() / 3600
         level += (breathed - changes * (level - OUTDOOR_CO2)) * hours
         values.append((moment, level))
-    return _reports(values, rng, noise=12.0, decimals=0)
+    return _reports(values, rng, spec, noise=12.0, decimals=0)
 
 
 def temperature(
-    history: AreaHistory, rng: random.Random
+    history: AreaHistory, rng: random.Random, spec: ChannelSpec
 ) -> list[tuple[datetime, float]]:
     """Temperature in °C: the heating and the weather, with a little from people."""
     tz = ZoneInfo(history.time_zone)
@@ -232,10 +243,12 @@ def temperature(
             target += 2.0
         value = _relax(value, target, minutes)
         values.append((moment, value))
-    return _reports(values, rng, noise=0.05, decimals=1)
+    return _reports(values, rng, spec, noise=0.05, decimals=1)
 
 
-def humidity(history: AreaHistory, rng: random.Random) -> list[tuple[datetime, float]]:
+def humidity(
+    history: AreaHistory, rng: random.Random, spec: ChannelSpec
+) -> list[tuple[datetime, float]]:
     """Relative humidity in %: showers and baths, cooking, people, open windows."""
     head_count = household_presence(history)
     window = _spans_at(_sensor_spans(history, "window") or [])
@@ -257,11 +270,11 @@ def humidity(history: AreaHistory, rng: random.Random) -> list[tuple[datetime, f
         minutes = 3.0 if target > value else 25.0
         value = _relax(value, target, minutes)
         values.append((moment, min(100.0, value)))
-    return _reports(values, rng, noise=0.6, decimals=1)
+    return _reports(values, rng, spec, noise=0.6, decimals=1)
 
 
 def illuminance(
-    history: AreaHistory, rng: random.Random
+    history: AreaHistory, rng: random.Random, spec: ChannelSpec
 ) -> list[tuple[datetime, float]]:
     """Light in lux: daylight through the windows (and blinds), plus the light.
 
@@ -286,7 +299,7 @@ def illuminance(
             light = wants
             switched.add(moment)
         values.append((moment, daylight + (LIGHT_LUX if light else 0.0)))
-    readings = _reports(values, rng, noise=0.0, decimals=0, extra=switched)
+    readings = _reports(values, rng, spec, noise=0.0, decimals=0, extra=switched)
     # Lux sensors read in proportion: a few per cent either way.
     return [(at, round(max(0.0, v * rng.uniform(0.95, 1.05)))) for at, v in readings]
 
@@ -300,7 +313,8 @@ def household_presence(history: AreaHistory) -> Callable[[datetime], tuple[int, 
 
 #: Channel model -> its generator.
 MODELS: dict[
-    str, Callable[[AreaHistory, random.Random], list[tuple[datetime, float]]]
+    str,
+    Callable[[AreaHistory, random.Random, ChannelSpec], list[tuple[datetime, float]]],
 ] = {
     "co2": co2,
     "temperature": temperature,

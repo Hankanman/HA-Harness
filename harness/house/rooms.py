@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+import random
 from typing import Any
 
 from ..downtime import Downtime
 from ..household import Household
-from .channels import CHANNELS, ChannelSpec, Fault, with_hold
+from .channels import CHANNELS, ChannelSpec, Drift, Fault, with_hold
 
 #: Floors an area can be on: id -> (name, level).
 FLOORS: dict[str, tuple[str, int]] = {
@@ -111,6 +112,9 @@ class AreaSpec:
             ``channel:index``, where that isn't the usual.
         holds: How long its PIRs and mmWaves hold on, in seconds, by
             ``"channel:index"``. One that isn't here has its kind's own.
+        noise: How noisy its air sensors are, in their unit, by
+            ``"channel:index"``. One that isn't here has its kind's own.
+        drift: How far their readings wander from the truth, likewise.
         shares: Other rooms' sensors that are listed in this one too, as
             ``"kitchen.motion_1"``. They stay driven by their own room.
         wifi_covers: The places whose phones its Wi-Fi access point sees,
@@ -142,6 +146,8 @@ class AreaSpec:
     damp: float = 0.0
     shares: tuple[str, ...] = ()
     holds: Mapping[str, float] = field(default_factory=dict[str, float])
+    noise: Mapping[str, float] = field(default_factory=dict[str, float])
+    drift: Mapping[str, float] = field(default_factory=dict[str, float])
     metadata: Mapping[str, Mapping[str, str | None]] = field(
         default_factory=dict[str, Mapping[str, str | None]]
     )
@@ -163,10 +169,19 @@ class AreaSpec:
         return f"{self.slug}_{channel}_{index}"
 
     def behaviour(self, channel: str, index: int) -> ChannelSpec:
-        """How one of its sensors behaves: its kind's way, with its own hold."""
-        spec = CHANNELS[channel]
-        seconds = self.holds.get(f"{channel}:{index}")
-        return spec if seconds is None else with_hold(spec, seconds)
+        """How one of its sensors behaves: its kind's way, with its own settings."""
+        spec, key = CHANNELS[channel], f"{channel}:{index}"
+        if (seconds := self.holds.get(key)) is not None:
+            spec = with_hold(spec, seconds)
+        if (noise := self.noise.get(key)) is not None:
+            spec = replace(spec, noise=noise)
+        if amount := self.drift.get(key):
+            # From the name and the amount, so that it is the same in every
+            # window and run.
+            draw = random.Random(f"drift:{self.slug}:{key}:{amount}")
+            drift = Drift(amount, days=draw.uniform(10, 60), phase=draw.random())
+            spec = replace(spec, drift=drift)
+        return spec
 
     def fault(self, channel: str, index: int) -> str | None:
         """The fault a sensor has, if any.

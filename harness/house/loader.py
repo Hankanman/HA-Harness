@@ -20,7 +20,7 @@ directory, or pass the file to ``harness new --profile``.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from datetime import time
 from pathlib import Path
 import random
@@ -52,6 +52,7 @@ from ..household import (
     all_day,
 )
 from .channels import (
+    AIR_CHANNELS,
     APPLIANCE_DISHWASHER,
     APPLIANCE_DRYER,
     APPLIANCE_HOB,
@@ -258,6 +259,8 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
             "devices",
             "faults",
             "hold",
+            "noise",
+            "drift",
             "shares",
             "metadata",
             "wifi_covers",
@@ -374,7 +377,36 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
         damp=_damp(spec.get("damp", 0.0), f"{where}.damp"),
         devices=devices,
         faults=tuple(faults),
-        holds=_holds(spec.get("hold", {}), f"{where}.hold", slug, sensors),
+        holds=_by_sensor(
+            spec.get("hold", {}),
+            f"{where}.hold",
+            slug,
+            sensors,
+            setting="hold time",
+            channels=HOLD_CHANNELS,
+            read=_hold,
+            decimals=1,
+        ),
+        noise=_by_sensor(
+            spec.get("noise", {}),
+            f"{where}.noise",
+            slug,
+            sensors,
+            setting="noise",
+            channels=AIR_CHANNELS,
+            read=_error,
+            decimals=2,
+        ),
+        drift=_by_sensor(
+            spec.get("drift", {}),
+            f"{where}.drift",
+            slug,
+            sensors,
+            setting="drift",
+            channels=AIR_CHANNELS,
+            read=_error,
+            decimals=2,
+        ),
         shares=_names(
             spec.get("shares", []), f"{where}.shares", "sensors, like kitchen.motion_1"
         ),
@@ -382,6 +414,10 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
         wifi_covers=_names(spec.get("wifi_covers", []), f"{where}.wifi_covers"),
         occupancy=occupancy,
     )
+
+
+#: The most noise or drift a sensor can have, in its unit.
+MAX_ERROR = 1000
 
 
 def _hold(value: Any, where: str) -> float:
@@ -446,13 +482,21 @@ def _metadata(
     return found
 
 
-def _holds(
-    value: Any, where: str, slug: str, sensors: Mapping[str, Any]
+def _by_sensor(
+    value: Any,
+    where: str,
+    slug: str,
+    sensors: Mapping[str, Any],
+    *,
+    setting: str,
+    channels: Collection[str],
+    read: Callable[[Any, str], float],
+    decimals: int,
 ) -> dict[str, float]:
-    """How long a room's sensors hold on, by ``channel:index``.
+    """A number for each of a room's sensors that has one, by ``channel:index``.
 
     A kind (``motion``) sets all of the room's, a numbered one (``motion_2``)
-    itself. A range gives each sensor its own time from it, drawn from the
+    itself. A range gives each sensor its own number from it, drawn from the
     sensor's name so that it is the same in every run.
     """
     value = _mapping(value, where)
@@ -465,23 +509,39 @@ def _holds(
         else:
             channel, index = _numbered(name, here, sensors)
             indexes = range(index, index + 1)
-        if channel not in HOLD_CHANNELS:
+        if channel not in channels:
             raise ProfileError(
-                f"{here}: only {', '.join(sorted(HOLD_CHANNELS))} have a hold time"
+                f"{here}: only {', '.join(sorted(channels))} have a {setting}"
             )
         low = high = 0.0
         if isinstance(value[key], Mapping):
             _keys(value[key], here, {"from", "to"}, {"from", "to"})
-            low = _hold(value[key]["from"], f"{here}.from")
-            high = _hold(value[key]["to"], f"{here}.to")
+            low = read(value[key]["from"], f"{here}.from")
+            high = read(value[key]["to"], f"{here}.to")
             if low > high:
                 raise ProfileError(f"{here}: from is more than to")
         else:
-            low = high = _hold(value[key], here)
+            low = high = read(value[key], here)
         for index in indexes:
-            draw = random.Random(f"hold:{slug}:{channel}:{index}")
-            found[f"{channel}:{index}"] = round(draw.uniform(low, high), 1)
+            draw = random.Random(
+                f"{setting.split(maxsplit=1)[0]}:{slug}:{channel}:{index}"
+            )
+            found[f"{channel}:{index}"] = round(draw.uniform(low, high), decimals)
     return found
+
+
+def _error(value: Any, where: str) -> float:
+    """How far out a sensor reads, in its unit: 0 or more, and finite."""
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not 0 <= value <= MAX_ERROR
+    ):
+        raise ProfileError(
+            f"{where}: a number in the sensor's unit, from 0 to {MAX_ERROR} "
+            f"(got {value!r})"
+        )
+    return float(value)
 
 
 def _names(value: Any, where: str, what: str = "room names") -> tuple[str, ...]:
