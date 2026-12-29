@@ -23,7 +23,7 @@ from .sensors import fit
 
 #: Raised when a seed starts giving another house, which
 #: ``tests/test_varied.py`` notices.
-GENERATOR = 1
+GENERATOR = 2
 
 
 class _Plain(yaml.SafeDumper):
@@ -53,7 +53,10 @@ def invent(seed: int) -> str:
     lives = live_in(family, house, stream("lives"))
     fitted = fit(family, house, stream("sensors"))
     floors = {room.floor for room in house.rooms}
-    storeys = {1: "flat", 2: "two-storey house", 3: "three-storey house"}[len(floors)]
+    above = len(floors - {"basement"})
+    storeys = {1: "flat", 2: "two-storey house", 3: "three-storey house"}[above]
+    if "basement" in floors:
+        storeys += " with a basement"
     data: dict[str, Any] = {
         "name": f"varied-{seed}",
         "description": f"{family.description}, in a {storeys} "

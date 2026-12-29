@@ -33,8 +33,9 @@ from harness.varied import invent
 DAYS = 2
 SEED = 7
 ZONE = "Europe/London"
-#: A made-up house whose phone comes back with its room, which others don't have.
-VARIED = 3
+#: A made-up house with what the others lack: a basement, a power sensor in a
+#: bedroom or by a TV, and a phone that comes back with its room.
+VARIED = 37
 #: Over the end of summer time, to have a 25-hour day in it.
 UNTIL = datetime(2026, 10, 26, tzinfo=UTC)
 

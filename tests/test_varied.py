@@ -31,7 +31,7 @@ def test_the_same_house_every_time_until_the_generator_says_otherwise() -> None:
     """
     text = "".join(invent(seed) for seed in range(40))
     digest = hashlib.sha256(text.encode()).hexdigest()[:16]
-    assert (GENERATOR, digest) == (1, "dd92578fa4373581")
+    assert (GENERATOR, digest) == (2, "e410c7bfa8a7da4c")
 
 
 @pytest.mark.parametrize("seed", range(24))
@@ -91,6 +91,9 @@ def test_they_differ_in_what_matters(houses) -> None:
             "landing" not in str(h["layout"]) and "upstairs" not in str(h["layout"])
             for h in houses
         ),
+        "a power sensor": _share(
+            any("power" in r["sensors"] for r in h["rooms"].values()) for h in houses
+        ),
         "an open plan": _share(
             h["layout"]["places"]["kitchen"] == h["layout"]["places"]["living_room"]
             for h in houses
@@ -99,11 +102,27 @@ def test_they_differ_in_what_matters(houses) -> None:
         assert 0.1 < share < 0.9, name
     assert {len(house["people"]) for house in houses} >= {1, 2, 3, 4}
     assert any("downtime" in house for house in houses)
+    assert 0.03 < _share("basement" in h["description"] for h in houses) < 0.3
 
 
 def _share(found) -> float:
     found = list(found)
     return sum(found) / len(found)
+
+
+def test_no_room_is_one_nobody_goes_in(houses) -> None:
+    """A sensor in such a room would stay quiet for ever."""
+    for house in houses:
+        used = {
+            room
+            for person in house["people"]
+            for table in person["weights"].values()
+            for room in table
+        }
+        doors = house["layout"]["doors"]
+        for room in (*house["rooms"], *house["layout"]["unsensored"]):
+            passed_through = sum(room in pair for pair in doors) > 1
+            assert room in used or passed_through, (house["name"], room)
 
 
 def test_nobody_can_wake_before_the_day_starts(houses) -> None:
