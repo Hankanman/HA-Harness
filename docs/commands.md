@@ -264,8 +264,8 @@ look into.
 ## `export`
 
 ```bash
-harness export FOLDER [--profile NAME_OR_FILE ...] [--seeds N] [--seed N]
-               [--days N] [--until TIME] [--time-zone ZONE] [--workers N]
+harness export FOLDER [--profile NAME_OR_FILE ...] [--seeds N] [--varied N]
+               [--seed N] [--days N] [--until TIME] [--time-zone ZONE] [--workers N]
 ```
 
 Write many homes' sensor events, and the true answers, to a new folder, without
@@ -273,7 +273,8 @@ running Home Assistant. See [Exporting homes](export.md).
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `--profile NAME_OR_FILE` | `family` | The house, as for `new`. Repeat for more. |
+| `--profile NAME_OR_FILE` | `family`, unless `--varied` is given | The house, as for `new`. Repeat for more. |
+| `--varied N` | none | And this many [made-up houses](houses.md#made-up-houses), each its own, one per seed. |
 | `--seeds N` | `1` | How many homes of each house, one per seed, counting up from `--seed`. |
 | `--seed N` | `1234` | The first seed. |
 | `--days N` | `30` | How many days each lives. |

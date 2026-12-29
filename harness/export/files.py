@@ -12,6 +12,7 @@ import csv
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 import gzip
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -135,12 +136,30 @@ def _answers(profile: Profile) -> dict[str, Any]:
                 "model": CHANNELS[channel].model,
                 "fault": area.fault(channel, index),
                 "hold_seconds": _hold(profile, area.slug, channel, index),
+                # As the profile sets them; null for the kind's own.
+                "noise": area.noise.get(f"{channel}:{index}"),
+                "drift": area.drift.get(f"{channel}:{index}"),
             }
             for area in profile.areas
             for channel, count in area.channels.items()
             for index in range(1, count + 1)
         ],
     }
+
+
+def likeness(profile: Profile) -> str:
+    """A short key that two homes share when they are much the same house.
+
+    From what each room is for, its floor and its sensors, and how many people
+    live there: not from names, sizes or how well anything works. Keep homes
+    that share one on the same side of a split.
+    """
+    rooms = sorted(
+        (area.purpose, area.floor or "", sorted(area.channels.items()))
+        for area in profile.areas
+    )
+    people = len(profile.household.people) if profile.household else 0
+    return hashlib.sha256(json.dumps([rooms, people]).encode()).hexdigest()[:12]
 
 
 def write_home(folder: Path, home: Home) -> dict[str, Any]:
@@ -208,6 +227,7 @@ def write_home(folder: Path, home: Home) -> dict[str, Any]:
     return {
         "id": home.name,
         "profile": profile.name,
+        "like": likeness(profile),
         "seed": home.seed,
         "days": home.days,
         "start": micros(home.start),

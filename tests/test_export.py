@@ -19,9 +19,10 @@ import yaml
 
 from harness import cli
 from harness.export.command import ExportError, export, homes, profile_text
-from harness.export.files import GENERATOR, Home, micros, write_home
+from harness.export.files import GENERATOR, Home, likeness, micros, write_home
 from harness.house.loader import load_text
 from harness.profiles import PROFILES, ProfileError
+from harness.varied import invent
 
 UNTIL = datetime(2026, 3, 9, tzinfo=UTC)
 ZONE = "Europe/London"
@@ -163,6 +164,30 @@ def test_many_at_once_are_the_same_as_one_at_a_time(tmp_path: Path) -> None:
     assert [home["id"] for home in manifest["homes"]] == [
         "couple-1", "couple-2", "minimal-1", "minimal-2",
     ]  # fmt: skip
+
+
+def test_made_up_houses_are_each_their_own(tmp_path: Path) -> None:
+    arguments = ["export", str(tmp_path / "out"), "--varied", "3", "--seed", "40"]
+    assert cli.main([*arguments, "--days", "1", "--until", "2026-03-09T00:00Z"]) == 0
+    manifest = json.loads((tmp_path / "out" / "manifest.json").read_text())
+    assert [home["id"] for home in manifest["homes"]] == [
+        "varied-40", "varied-41", "varied-42",
+    ]  # fmt: skip
+    assert "--varied 3 --seed 40" in manifest["command"]
+    text = (tmp_path / "out/homes/varied-41/answers/profile.yaml").read_text()
+    assert text == invent(41)
+
+
+def test_homes_much_alike_share_a_key() -> None:
+    house = yaml.safe_load(profile_text("couple"))
+    before = likeness(load_text(yaml.safe_dump(house)))
+    # Names, sizes and quality are not what makes it another house.
+    house["name"] = "other"
+    house["rooms"]["office"]["volume"] = 99
+    house["rooms"]["office"]["hold"] = {"motion": 5}
+    assert likeness(load_text(yaml.safe_dump(house))) == before
+    house["rooms"]["office"]["sensors"]["temperature"] = 1
+    assert likeness(load_text(yaml.safe_dump(house))) != before
 
 
 def test_a_folder_with_something_in_it_is_left_alone(tmp_path: Path) -> None:
