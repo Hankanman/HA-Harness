@@ -281,6 +281,22 @@ running Home Assistant. See [Exporting homes](export.md).
 | `--time-zone ZONE` | `Europe/London` | As for `new`. |
 | `--workers N` | half the CPUs | How many processes to use. |
 
+## `invent`
+
+```bash
+harness invent FOLDER [--seed N] [--count N]
+```
+
+Make up believable houses and write each to `FOLDER` as a profile file,
+`varied-<seed>.yaml`. See [Made-up houses](houses.md#made-up-houses).
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--seed N` | `1234` | The first house. |
+| `--count N` | `1` | How many, one per seed, counting up from `--seed`. |
+
+A file that is already there is never written over.
+
 ## `aod`
 
 ```bash

@@ -37,6 +37,7 @@ from ..export import command as export_command
 from ..instance import Instance
 from ..instance.base import MARKER
 from ..profiles import DEFAULT_PROFILE, PROFILES
+from ..varied import command as invent_command
 from . import Plugin
 
 
@@ -783,6 +784,7 @@ class Household(Plugin):
         script.set_defaults(func=cmd_scenario)
 
         export_command.add_command(subparsers)
+        invent_command.add_command(subparsers)
 
         profiles = subparsers.add_parser("profiles", help="list the available profiles")
         profiles.set_defaults(func=cmd_profiles)

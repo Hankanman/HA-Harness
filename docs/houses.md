@@ -277,6 +277,33 @@ repeatable. When a file is loaded every routine is tried on 400 days, to catch
 one that leaves a resident without a wake or bed time; that check uses one
 seed, so a rare branch can still fail later with another.
 
+## Made-up houses
+
+Something tuned on four houses may only work in them. `harness invent` makes up
+more, each an ordinary profile file to read, edit or live in:
+
+```bash
+harness invent houses --count 20                      # varied-1234 to varied-1253
+harness new --profile houses/varied-1240.yaml
+```
+
+The same seed gives the same house. They differ in:
+
+- **who lives there**: one person to a family of five, sharers and retired people,
+  who work out, at home or nights, study, or go to school; dogs and cats;
+  friends, cleaners and dog walkers;
+- **their weeks**: their own hours, meals, evenings out, weekends away and
+  holidays;
+- **the building**: flats to three storeys, open plan or not, en suites,
+  utilities, studies, and a guest room now and then;
+- **the sensors**: a few or dozens. Most houses have rooms with sensors but
+  nothing that detects people, and many have rooms with no sensor at all;
+- **how good they are**: hold times, noise, drift, faults, untidy names, and
+  sometimes a Home Assistant that is off now and then.
+
+The proportions are believable guesses, not taken from any survey of homes. No
+real home was used.
+
 ## Profiles as code
 
 A plugin's `profiles()` can build houses in Python, from the `Profile`
