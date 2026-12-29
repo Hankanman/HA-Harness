@@ -198,6 +198,29 @@ A range is drawn from the sensor's own name, so a sensor has the same hold in
 every run and under every seed. Changing one sensor's hold leaves every other
 sensor's history as it was.
 
+### Noise and drift
+
+Two CO2 sensors side by side don't agree. Each reading is a little off (noise),
+and a cheap sensor's readings wander from the truth over weeks (drift). A room
+can set both for its `temperature`, `humidity` and `co2` sensors, in their own
+units:
+
+```yaml
+bedroom:
+  sensors: {co2: 1, temperature: 2}
+  noise:
+    co2: 30                             # one standard deviation, in ppm
+    temperature: {from: 0.05, to: 0.3}  # each of them its own, in between
+  drift:
+    co2: 80                             # up to 80 ppm too high, or too low
+```
+
+Without them, noise is 12 ppm, 0.05 °C and 0.6 %, and nothing drifts. (In a house
+without people, noise is each kind's wider spread.) Drift goes slowly up and down,
+taking from 10 to 60 days to come round, and carries on smoothly in a running
+instance. As with hold times, a sensor has the same in every run, and changing one
+sensor leaves every other sensor's history as it was.
+
 ### Untidy sensors
 
 Every sensor is named after its room and kind, and says what it is with a device
