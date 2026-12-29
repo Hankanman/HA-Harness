@@ -111,6 +111,65 @@ class TruthLog:
             }
         )
 
+    def person(self, who: str, stay: Stay) -> None:
+        """Record where ``who`` (a person's or a pet's id) was for a stay.
+
+        Nested like an activity, for the same reason: an older reader skips it.
+        """
+        self._write(
+            {
+                "person": {
+                    "id": who,
+                    "kind": stay.kind,
+                    "place": stay.place,
+                    "asleep": stay.asleep,
+                    "activity": stay.activity,
+                    "span": [stay.start.isoformat(), stay.end.isoformat()],
+                }
+            }
+        )
+
+
+#: Who a stay in the truth is of. A pet is never occupancy.
+RESIDENT, VISITOR, PET = "resident", "visitor", "pet"
+
+
+@dataclass(frozen=True, slots=True)
+class Stay:
+    """A stretch of one person's (or pet's) time in one place.
+
+    Attributes:
+        start: Start, aware UTC.
+        end: End, aware UTC.
+        kind: ``RESIDENT``, ``VISITOR`` or ``PET``.
+        place: The id of a room of the profile, ``"out"``, or
+            ``"elsewhere"``: at home, but in none of them.
+        asleep: Whether they were asleep.
+        activity: What they were doing, in the routine's own words; often
+            nothing in particular (``""``).
+    """
+
+    start: datetime
+    end: datetime
+    kind: str
+    place: str
+    asleep: bool = False
+    activity: str = ""
+
+
+def _without(stays: Sequence[Stay], hole: Span) -> list[Stay]:
+    """``stays``, in order, with a stretch of time taken out of them."""
+    kept: list[Stay] = []
+    for stay in stays:
+        if stay.end <= hole[0] or stay.start >= hole[1]:
+            kept.append(stay)
+            continue
+        if stay.start < hole[0]:
+            kept.append(replace(stay, end=hole[0]))
+        if stay.end > hole[1]:
+            kept.append(replace(stay, start=hole[1]))
+    return kept
+
 
 @dataclass(slots=True)
 class Truth:
@@ -123,11 +182,16 @@ class Truth:
             ``(area name, kind)``, e.g. ``("Study", "work")``: the stays a
             partial-coverage sensor (a PC in use) is tied to. Empty for
             profiles without one.
+        people: Each person's and pet's stays by their id, in order and never
+            overlapping. Empty for a house without a household, and missing
+            for time a scenario played: a script says which rooms are
+            occupied, not by whom.
     """
 
     covered: list[Span]
     occupied: dict[str, list[Span]]
     activities: dict[tuple[str, str], list[Span]] = field(default_factory=dict)
+    people: dict[str, list[Stay]] = field(default_factory=dict)
 
 
 def _seconds(spans: Iterable[Span]) -> float:
@@ -147,6 +211,7 @@ def read_truth(path: Path) -> Truth:
     covered: list[Span] = []
     occupied: dict[str, list[Span]] = {}
     activities: dict[tuple[str, str], list[Span]] = {}
+    people: dict[str, list[Stay]] = {}
     # Only LF delimits records. A bare CR must not look like an unfinished tail.
     for line in io.BytesIO(path.read_bytes()):
         if not line.strip():
@@ -177,6 +242,27 @@ def read_truth(path: Path) -> Truth:
             activities = {
                 key: subtract(merge(spans), hole) for key, spans in activities.items()
             }
+            people = {who: _without(stays, hole[0]) for who, stays in people.items()}
+        elif "person" in record:
+            detail = record["person"]
+            a, b = (datetime.fromisoformat(moment) for moment in detail["span"])
+            stay = Stay(
+                a,
+                b,
+                detail["kind"],
+                detail["place"],
+                asleep=detail["asleep"],
+                activity=detail["activity"],
+            )
+            stays = people.setdefault(detail["id"], [])
+            if stays and a < stays[-1].end:
+                # Planned again (the run before was killed): the later plan
+                # is the one that was driven.
+                stays[:] = sorted(
+                    [*_without(stays, (a, b)), stay], key=lambda item: item.start
+                )
+            else:
+                stays.append(stay)
         elif "activity" in record:
             detail = record["activity"]
             a, b = detail["span"]
@@ -194,6 +280,7 @@ def read_truth(path: Path) -> Truth:
         covered=covered,
         occupied={area: merge(spans) for area, spans in occupied.items()},
         activities={key: merge(spans) for key, spans in activities.items()},
+        people=people,
     )
 
 

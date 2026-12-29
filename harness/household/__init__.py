@@ -64,7 +64,7 @@ from .reports import (
     sleep_reports,
     vacation_spans,
 )
-from .timelines import pet_timeline, timelines
+from .timelines import everyone, pet_timeline, timelines
 
 __all__ = [
     "BATHROOM",
@@ -120,6 +120,7 @@ __all__ = [
     "all_day",
     "comings_and_goings",
     "day_context",
+    "everyone",
     "family_day",
     "pet_timeline",
     "phone_reports",
