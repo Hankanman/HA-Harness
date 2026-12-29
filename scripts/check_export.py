@@ -28,10 +28,13 @@ import yaml
 from harness.export import record
 from harness.house.bundled import BUNDLED
 from harness.profiles import resolve_profile
+from harness.varied import invent
 
 DAYS = 2
 SEED = 7
 ZONE = "Europe/London"
+#: A made-up house whose phone comes back with its room, which others don't have.
+VARIED = 3
 #: Over the end of summer time, to have a 25-hour day in it.
 UNTIL = datetime(2026, 10, 26, tzinfo=UTC)
 
@@ -231,7 +234,14 @@ def main() -> int:
         root = Path(made)
         rough = root / "couple-rough.yaml"
         _ = rough.write_text(rough_house(), encoding="utf-8")
-        houses = {"couple": "couple", "family": "family", "rough": str(rough)}
+        varied = root / "varied.yaml"
+        _ = varied.write_text(invent(VARIED), encoding="utf-8")
+        houses = {
+            "couple": "couple",
+            "family": "family",
+            "rough": str(rough),
+            "varied": str(varied),
+        }
         with ThreadPoolExecutor() as pool:
             for lived in [
                 pool.submit(live, root / name, reference)

@@ -21,6 +21,7 @@ from .. import backfill, cli
 from ..house.bundled import BUNDLED
 from ..house.loader import load_text
 from ..profiles import DEFAULT_PROFILE, PROFILES, ProfileError
+from ..varied import GENERATOR as HOUSES, invent
 from .files import FORMAT, GENERATOR, Home, write_home
 
 #: Written last, so a folder without it is an export that didn't finish.
@@ -57,7 +58,16 @@ def add_command(subparsers: Any) -> None:
         default=None,
         metavar="NAME_OR_FILE",
         help=f"the house: one of {', '.join(sorted(PROFILES))}, or the path of a "
-        f".yaml profile file; repeat for more (default: {DEFAULT_PROFILE})",
+        f".yaml profile file; repeat for more (default: {DEFAULT_PROFILE}, unless "
+        "--varied is given)",
+    )
+    parser.add_argument(
+        "--varied",
+        type=_count,
+        default=0,
+        metavar="N",
+        help="and N made-up houses, each its own (see harness invent), one per seed "
+        "counting up from --seed",
     )
     parser.add_argument(
         "--seeds",
@@ -124,11 +134,12 @@ def homes(
     texts: Sequence[str],
     *,
     seeds: Sequence[int],
+    varied: Sequence[int] = (),
     until: datetime,
     days: int,
     time_zone: str,
 ) -> list[Home]:
-    """Every house under every seed.
+    """Every house under every seed, then a made-up one for each of ``varied``.
 
     Raises:
         ExportError: If two houses share a name, and so would share folders.
@@ -137,17 +148,19 @@ def homes(
     names = [name for name, _ in named]
     if twice := sorted({name for name in names if names.count(name) > 1}):
         raise ExportError(f"two of the houses are called {', '.join(twice)}")
+    wanted = [(f"{name}-{seed}", text, seed) for name, text in named for seed in seeds]
+    # Its seed is in its name already.
+    wanted += [(f"varied-{seed}", invent(seed), seed) for seed in varied]
     return [
         Home(
-            name=f"{name}-{seed}",
+            name=name,
             text=text,
             seed=seed,
             start=until - timedelta(days=days),
             days=days,
             time_zone=time_zone,
         )
-        for name, text in named
-        for seed in seeds
+        for name, text, seed in wanted
     ]
 
 
@@ -201,6 +214,7 @@ def export(
                 "format": FORMAT,
                 "harness": version("ha-harness"),
                 "generator": GENERATOR,
+                "houses": HOUSES,
                 "command": command,
                 "homes": entries,
             },
@@ -218,10 +232,12 @@ def cmd_export(args: argparse.Namespace) -> int:
         hour=0, minute=0, second=0, microsecond=0
     )
     folder = Path(args.folder)
+    profiles = args.profiles or ([] if args.varied else [DEFAULT_PROFILE])
     try:
         wanted = homes(
-            [profile_text(name) for name in args.profiles or [DEFAULT_PROFILE]],
+            [profile_text(name) for name in profiles],
             seeds=range(args.seed, args.seed + args.seeds),
+            varied=range(args.seed, args.seed + args.varied),
             until=until.astimezone(UTC),
             days=args.days,
             time_zone=args.time_zone,
@@ -230,11 +246,8 @@ def cmd_export(args: argparse.Namespace) -> int:
         command = shlex.join(
             [
                 *("harness", "export", args.folder),
-                *(
-                    word
-                    for name in args.profiles or [DEFAULT_PROFILE]
-                    for word in ("--profile", name)
-                ),
+                *(word for name in profiles for word in ("--profile", name)),
+                *(("--varied", str(args.varied)) if args.varied else ()),
                 *("--seed", str(args.seed), "--seeds", str(args.seeds)),
                 *("--days", str(args.days), "--until", until.isoformat()),
                 *("--time-zone", args.time_zone),
