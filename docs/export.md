@@ -85,5 +85,5 @@ The same profile, seed, days and end give the same files as long as the
 - **A house without people** (`minimal`) has nobody in `people.csv.gz`; its
   `rooms.csv.gz` says one person, awake.
 
-`scripts/check_export.py` lives three homes through Home Assistant and compares
+`scripts/check_export.py` lives four homes through Home Assistant and compares
 every state, and the order of them, with the export. CI runs it on every change.
