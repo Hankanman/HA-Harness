@@ -36,7 +36,13 @@ from ..client import Client
 from ..export import command as export_command
 from ..instance import Instance
 from ..instance.base import MARKER
-from ..profiles import DEFAULT_PROFILE, PROFILES
+from ..profiles import (
+    DEFAULT_PROFILE,
+    PROFILES,
+    ProfileError,
+    leave_out,
+    resolve_profile,
+)
 from ..varied import command as invent_command
 from . import Plugin
 
@@ -291,16 +297,30 @@ def _play_seed(
 
 def _compare(args: argparse.Namespace) -> None:
     """Live and score every version under every seed, and report."""
-    if len(args.versions) < 2 or len(set(args.versions)) < len(args.versions):
-        raise compare.CompareError("name two or more different versions")
+    without = tuple(args.without)
+    if len(set(args.versions)) < len(args.versions) or (
+        len(args.versions) < 2 and not without
+    ):
+        raise compare.CompareError(
+            "name two or more different versions, or one and what to try it --without"
+        )
     plan = _compare_plan(args)
+    try:  # before the build that has everything, which wouldn't notice
+        _ = leave_out(resolve_profile(plan.profile), without)
+    except ProfileError as err:
+        raise compare.CompareError(str(err)) from err
     asked = argparse.Namespace(integrations=args.versions)
     versions = [
-        compare.Version(label, plugin, source)
+        compare.Version(label, plugin, source, without=without)
         for label, (plugin, source) in zip(
             args.versions, cli.chosen_integrations(asked, args.available), strict=True
         )
     ]
+    if len(versions) == 1:
+        # The one version, with everything and then without.
+        (less,) = versions
+        label = f"{less.label} without {', '.join(without)}"
+        versions = [replace(less, without=()), replace(less, label=label)]
     warned: dict[str, None] = {}
 
     def warn(text: str) -> None:

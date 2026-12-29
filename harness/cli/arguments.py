@@ -200,6 +200,15 @@ def add_history_arguments(
             "with the same --until and --seed live identical histories, for A/B"
         ),
     )
+    _ = parser.add_argument(
+        "--without",
+        action="append",
+        default=[],
+        metavar="SENSOR",
+        help="don't tell the integration of a kind of sensor (motion), a room's "
+        "(kitchen.motion) or one sensor (kitchen.motion_1); they still exist and "
+        "nothing else changes. Repeat for more",
+    )
     add_seed_arguments(parser)
 
 

@@ -123,6 +123,18 @@ that already had uncommitted changes.
 To compare them over one fixed situation instead of days drawn at random, give it
 a [scenario](scenarios.md#comparing-versions-over-it) with `--scenario FILE`.
 
+### With and without a sensor
+
+To see how much an integration relies on a kind of sensor, give one version and
+what to leave out:
+
+```bash
+harness compare aod@ref:next --without motion
+```
+
+It lives the same days twice, told of everything and then not of the motion
+sensors. See [Leaving sensors out](commands.md#leaving-sensors-out).
+
 ### By hand
 
 To look into two instances yourself, build each with the same `--seed` and

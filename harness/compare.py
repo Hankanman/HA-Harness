@@ -116,6 +116,7 @@ class Version:
         runs: Its scores, by seed.
         plays: When a scenario really ran and what each room made of it, by
             seed.
+        without: Sensors it isn't told of (``--without``).
     """
 
     label: str
@@ -124,6 +125,7 @@ class Version:
     notes: dict[str, Any] = field(default_factory=dict)
     runs: dict[int, list[AreaScore]] = field(default_factory=dict)
     plays: dict[int, tuple[Played, list[RoomResult]]] = field(default_factory=dict)
+    without: tuple[str, ...] = ()
 
     def describe(self) -> str:
         """Its version and exactly where the code came from."""
@@ -174,6 +176,7 @@ def build(
         port=0,
         backfill=True,
         until=plan.until,
+        without=version.without,
     )
     notes = instance.integrations[version.plugin.name]
     if version.notes and version.notes.get("checkout") != notes.get("checkout"):
@@ -408,6 +411,7 @@ def to_record(plan: Plan, versions: Sequence[Version], command: str) -> dict[str
                 "version": version.notes.get("version"),
                 "source": version.source.to_meta(),
                 "checkout": version.notes.get("checkout"),
+                "without": list(version.without),
                 "entity": entity_for(plan, version.plugin)("{area}"),
                 "runs": [_run_record(version, seed) for seed in version.runs],
             }
