@@ -14,6 +14,7 @@ from .routine import ProfileError
 
 #: Floors an area can be on: id -> (name, level).
 FLOORS: dict[str, tuple[str, int]] = {
+    "basement": ("Basement", -1),
     "ground_floor": ("Ground Floor", 0),
     "first_floor": ("First Floor", 1),
     "loft": ("Loft", 2),

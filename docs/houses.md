@@ -69,7 +69,7 @@ rooms:
     sensors: {motion: 1, door: 1}
   lounge:                       # the key is the room's slug
     purpose: social             # what it is for
-    floor: ground               # ground, first or loft
+    floor: ground               # basement, ground, first or loft
     volume: 40                  # m³, for the air
     adjacent: [hall]
     sensors: {motion: 1, mmwave: 1, temperature: 1}
@@ -126,7 +126,7 @@ letters, digits and `_`, starting with a letter (`living_room`, not
 | `purpose` | required | What it is for: `social`, `food_prep`, `eating`, `sleeping`, `bathroom`, `working`, `passageway`, `utility`, `garage` and so on. Integrations may read it; Area Occupancy Detection does. |
 | `sensors` | required | `{kind: count}`, from the kinds [below](#sensor-kinds). |
 | `name` | the slug in title case | The area's name. |
-| `floor` | none | `ground`, `first` or `loft`. |
+| `floor` | none | `basement`, `ground`, `first` or `loft`. |
 | `volume` | `40` | Cubic metres, for CO2 and humidity. |
 | `adjacent` | `[]` | Neighbouring rooms, for integrations that use adjacency. |
 | `entrance` | `false` | The front door is here. At most one room. |
@@ -173,6 +173,7 @@ What each does is in [The simulated house](house-model.md#what-the-sensors-do).
 | `doors` | Pairs of rooms with a door between them; `elsewhere` is the garden or the street. People walk the shortest way through them. Without `doors`, every walk passes through a room called `hallway`. |
 | `unsensored` | Rooms people use that have no sensors (a utility room, a pantry). They aren't areas, but people go there. |
 | `places` | Maps the generic room names the built-in roles use (`hallway`, `kitchen`, `living_room`, `bathroom`, `study`, `utility`, `bedroom`) onto your rooms: `{living_room: lounge}`. Only needed with `role:` people. |
+| `also_used` | Rooms that residents with a `role:` use as well as those in `places`: `[laundry, loft_bathroom]`. How often goes by the room's `purpose`. Someone with `weights` of their own goes by those. |
 | `shut_to_pets` | Rooms a pet never follows anyone into. |
 
 ### People, visitors and pets
@@ -198,7 +199,8 @@ The built-in roles, as `family` and `couple` use them, are
 `shift_worker` and `home_worker` for residents, and `cleaner`, `guest`,
 `secondary_friend` and `infant_friend` for visitors. They follow the family's
 shared calendar (dinner, the school run, weekends away) and expect the rooms
-named in `places`.
+named in `places`. They never spend time in a room they don't know, such as a second
+bathroom, unless `also_used` lists it; they may still walk through it.
 
 ### For an integration
 

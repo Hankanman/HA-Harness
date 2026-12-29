@@ -18,7 +18,7 @@ from ..timeline import (
     Lives,
     Segment,
 )
-from .at_home import STEPPED_AWAY, all_day
+from .at_home import ALSO_USED, ANY_ROOM, STEPPED_AWAY, all_day
 from .calendar import DayContext, day_context
 from .days import WITH_PETS, family_day
 from .people import (
@@ -67,6 +67,8 @@ from .reports import (
 from .timelines import everyone, pet_timeline, timelines
 
 __all__ = [
+    "ALSO_USED",
+    "ANY_ROOM",
     "BATHROOM",
     "CLEANER",
     "DAY_END",
