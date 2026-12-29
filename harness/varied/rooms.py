@@ -27,6 +27,8 @@ _KINDS: dict[str, tuple[tuple[str, ...], str, tuple[float, float]]] = {
     "garage": (("garage",), "garage", (35, 75)),
     "conservatory": (("conservatory", "sun_room"), "social", (22, 50)),
     "pantry": (("pantry", "store"), "utility", (4, 9)),
+    "cellar": (("basement", "cellar"), "utility", (20, 70)),
+    "den": (("den", "games_room"), "social", (28, 60)),
 }
 
 
@@ -142,6 +144,13 @@ def build(family: Family, rng: random.Random) -> House:
         _ = add("garage", ground, house.machine or middle)
     if storeys > 1 and rng.random() < 0.12:
         _ = add("conservatory", ground, living)
+
+    if storeys > 1 and rng.random() < 0.15:
+        cellar = add("cellar", "basement", middle)
+        if not house.machine and rng.random() < 0.5:
+            house.machine = cellar
+        if rng.random() < 0.45:
+            _ = add("den", "basement", cellar)
 
     upstairs = "ground" if storeys == 1 else "first"
     top = middle if storeys == 1 else add("landing", "first", middle)

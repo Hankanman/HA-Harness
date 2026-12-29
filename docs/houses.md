@@ -296,8 +296,9 @@ The same seed gives the same house. They differ in:
   friends, cleaners and dog walkers;
 - **their weeks**: their own hours, meals, evenings out, weekends away and
   holidays;
-- **the building**: flats to three storeys, open plan or not, en suites,
-  utilities, studies, and a guest room now and then;
+- **the building**: flats to three storeys, now and then with a basement, open
+  plan or not, en suites, utilities, studies, and guest rooms that are hardly
+  used;
 - **the sensors**: a few or dozens. Most houses have rooms with sensors but
   nothing that detects people, and many have rooms with no sensor at all;
 - **how good they are**: hold times, noise, drift, faults, untidy names, and

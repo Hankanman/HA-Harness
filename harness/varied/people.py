@@ -78,6 +78,7 @@ def _weights(
         "dining": (1, 0.8, 1, 0.2),
         "wc": (0.4, 0.7, 0.6, 0.2),
         "conservatory": (0.4, 1.5, 0.6, 0.1),
+        "den": (0.1, 0.8, 1.2, 0.8),
     }
     if not child:
         extras |= {
@@ -85,7 +86,13 @@ def _weights(
             "utility": (0.3, 0.5, 0.2, 0.05),
             "garage": (0.05, 0.4, 0.1, 0),
             "pantry": (0.2, 0.2, 0.2, 0),
+            "cellar": (0.1, 0.3, 0.15, 0.02),
+            # The spare bed is where the ironing goes.
+            "guest": (0.05, 0.2, 0.1, 0.02),
         }
+    if house.washing[who.slug] != house.get("bathroom"):
+        # They wash in their own, but don't always go that far.
+        extras["bathroom"] = (0.15, 0.3, 0.3, 0.1)
     for kind, chances in extras.items():
         if room := house.find(kind):
             table[room] = chances

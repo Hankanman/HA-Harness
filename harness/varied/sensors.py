@@ -7,6 +7,7 @@ import random
 from typing import TYPE_CHECKING, Any
 
 from ..house.channels import AIR_CHANNELS, CHANNELS, HOLD_CHANNELS
+from .family import HYBRID, PUPIL, REMOTE, STUDENT
 from .rooms import ELSEWHERE, House, Room
 
 if TYPE_CHECKING:
@@ -34,12 +35,14 @@ _LIKELY: dict[str, dict[str, float]] = {
     },
     "utility": {"motion": 0.35, "door": 0.2, "temperature": 0.1},
     "study": {
-        "motion": 0.45, "mmwave": 0.35, "desk": 0.3, "power": 0.35, "co2": 0.2,
+        "motion": 0.45, "mmwave": 0.35, "desk": 0.3, "power": 0.55, "co2": 0.2,
         "temperature": 0.35, "door": 0.2,
     },
     "garage": {"motion": 0.35, "door": 0.4, "temperature": 0.1},
     "conservatory": {"motion": 0.3, "door": 0.3, "temperature": 0.4},
     "pantry": {"door": 0.15},
+    "cellar": {"motion": 0.35, "door": 0.2, "humidity": 0.3, "temperature": 0.2},
+    "den": {"motion": 0.45, "mmwave": 0.15, "media": 0.4, "temperature": 0.25},
     "bedroom": {
         "motion": 0.5, "mmwave": 0.2, "temperature": 0.5, "humidity": 0.25,
         "co2": 0.15, "door": 0.2, "window": 0.25, "media": 0.25, "bed_pad": 0.12,
@@ -49,6 +52,9 @@ _LIKELY: dict[str, dict[str, float]] = {
 }  # fmt: skip
 _LIKELY["ensuite"] = _LIKELY["bathroom"]
 _LIKELY["open"] = _LIKELY["kitchen"] | _LIKELY["living"]
+
+#: Who has a computer of their own to be at.
+_AT_A_DESK = frozenset({REMOTE, HYBRID, STUDENT, PUPIL})
 
 _PRESENCE = frozenset({"motion", "mmwave", "mmwave_steady", "mmwave_slow"})
 
@@ -108,8 +114,24 @@ def _appliances(
     return [kind for kind, chance in chances.items() if rng.random() < chance * share]
 
 
+def _plug(room: Room, family: Family, house: House, media: bool) -> float:
+    """How likely a smart plug that says what it draws is, beyond the study's.
+
+    It is behind something that is on while someone is there: the computer in the
+    bedroom of someone who works or studies in it, or a TV that isn't smart.
+    """
+    if room.kind == "bedroom" and any(
+        who.does in _AT_A_DESK and who.age > 10 and house.beds[who.slug] == room.slug
+        for who in family.people
+    ):
+        return 0.3
+    if room.kind in ("living", "open", "den") and not media:
+        return 0.35
+    return 0.0
+
+
 def _sensors(
-    room: Room, family: Family, share: float, rng: random.Random
+    room: Room, family: Family, house: House, share: float, rng: random.Random
 ) -> dict[str, int]:
     """How many of each kind a room has."""
     found: dict[str, int] = {}
@@ -126,6 +148,8 @@ def _sensors(
         elif kind == "window" and rng.random() < 0.2:
             count = 2
         found[name] = count
+    if rng.random() < _plug(room, family, house, "media" in found) * share:
+        found["power"] = 1
     return found
 
 
@@ -181,7 +205,7 @@ def fit(family: Family, house: House, rng: random.Random) -> Fitted:
     chosen: dict[str, dict[str, int]] = {}
     plugged: dict[str, list[str]] = {}
     for room in house.rooms:
-        chosen[room.slug] = _sensors(room, family, share, rng)
+        chosen[room.slug] = _sensors(room, family, house, share, rng)
         if found := _appliances(room, family, house, eats, share, rng):
             plugged[room.slug] = found
             chosen[room.slug]["appliance"] = len(found)
