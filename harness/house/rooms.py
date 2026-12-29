@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 import random
 from typing import Any
@@ -10,6 +10,7 @@ from typing import Any
 from ..downtime import Downtime
 from ..household import Household
 from .channels import CHANNELS, ChannelSpec, Drift, Fault, with_hold
+from .routine import ProfileError
 
 #: Floors an area can be on: id -> (name, level).
 FLOORS: dict[str, tuple[str, int]] = {
@@ -115,6 +116,8 @@ class AreaSpec:
         noise: How noisy its air sensors are, in their unit, by
             ``"channel:index"``. One that isn't here has its kind's own.
         drift: How far their readings wander from the truth, likewise.
+        left_out: Its sensors, by ``"channel:index"``, that integrations aren't
+            told of (``leave_out``). They are there and work all the same.
         shares: Other rooms' sensors that are listed in this one too, as
             ``"kitchen.motion_1"``. They stay driven by their own room.
         wifi_covers: The places whose phones its Wi-Fi access point sees,
@@ -148,6 +151,7 @@ class AreaSpec:
     holds: Mapping[str, float] = field(default_factory=dict[str, float])
     noise: Mapping[str, float] = field(default_factory=dict[str, float])
     drift: Mapping[str, float] = field(default_factory=dict[str, float])
+    left_out: frozenset[str] = frozenset()
     metadata: Mapping[str, Mapping[str, str | None]] = field(
         default_factory=dict[str, Mapping[str, str | None]]
     )
@@ -349,20 +353,37 @@ def entity_id(area: AreaSpec, channel: str, index: int) -> str:
     return f"{spec.domain}.{area.slug}_{channel}_{index}"
 
 
-def area_entities(area: AreaSpec) -> dict[str, list[str]]:
+def fitted_entities(area: AreaSpec) -> dict[str, list[str]]:
     """Every mock entity of an area, grouped by channel name.
 
-    Args:
-        area: The area to enumerate.
-
-    Returns:
-        Channel name to the entity ids created for it, in index order.
+    What integrations are told of may be less: see ``area_entities``.
     """
     return {
         channel: [entity_id(area, channel, i + 1) for i in range(count)]
         for channel, count in area.channels.items()
         if count > 0
     }
+
+
+def area_entities(area: AreaSpec) -> dict[str, list[str]]:
+    """The mock entities of an area an integration is told of.
+
+    Args:
+        area: The area to enumerate.
+
+    Returns:
+        Channel name to the entity ids created for it, in index order, less any
+        that are left out.
+    """
+    out = {
+        entity_id(area, channel, int(index))
+        for channel, _, index in (name.partition(":") for name in area.left_out)
+    }
+    told = {
+        channel: [entity for entity in entities if entity not in out]
+        for channel, entities in fitted_entities(area).items()
+    }
+    return {channel: entities for channel, entities in told.items() if entities}
 
 
 def shared_entities(profile: Profile, area: AreaSpec) -> dict[str, list[str]]:
@@ -375,6 +396,54 @@ def shared_entities(profile: Profile, area: AreaSpec) -> dict[str, list[str]]:
     for shared in area.shares:
         slug, _, sensor = shared.partition(".")
         channel, _, index = sensor.rpartition("_")
-        entity = entity_id(profile.area(slug), channel, int(index))
+        owner = profile.area(slug)
+        if f"{channel}:{index}" in owner.left_out:
+            continue
+        entity = entity_id(owner, channel, int(index))
         found.setdefault(channel, []).append(entity)
     return found
+
+
+def leave_out(profile: Profile, names: Iterable[str]) -> Profile:
+    """A house whose integrations aren't told of some of its sensors.
+
+    Only what ``area_entities`` and ``shared_entities`` list changes. The
+    sensors are still built, and everything still happens as it did.
+
+    Args:
+        profile: The house.
+        names: A kind of sensor (``motion``; ``mmwave`` is every sort of
+            mmWave), one room's (``kitchen.motion``) or a single sensor
+            (``kitchen.motion_1``).
+
+    Raises:
+        ProfileError: If the house has nothing by one of the names.
+    """
+    out: dict[str, set[str]] = {area.slug: set() for area in profile.areas}
+    for name in names:
+        room, dot, sensor = name.rpartition(".")
+        found = False
+        for area in profile.areas:
+            if dot and area.slug != room:
+                continue
+            for channel, count in area.channels.items():
+                every = sensor == channel or (
+                    sensor == "mmwave" and channel.startswith("mmwave_")
+                )
+                for index in range(1, count + 1):
+                    if not every and not (dot and sensor == f"{channel}_{index}"):
+                        continue
+                    out[area.slug].add(f"{channel}:{index}")
+                    found = True
+        if not found:
+            raise ProfileError(
+                f"the house has no {name!r} to leave out (a kind of sensor, like "
+                "motion, or a room's, like kitchen.motion or kitchen.motion_1)"
+            )
+    return replace(
+        profile,
+        areas=tuple(
+            replace(area, left_out=area.left_out | out[area.slug])
+            for area in profile.areas
+        ),
+    )

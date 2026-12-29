@@ -35,7 +35,7 @@ from ..profiles import (
     PULSE_ENTRY,
     ChannelSpec,
     Profile,
-    area_entities,
+    fitted_entities,
 )
 from ..spans import merge
 from ..timeline import Presence, Segment, area_presence, entries, exits, front_door
@@ -394,7 +394,7 @@ def generate(
         # States before readings: a room's CO2 needs its window, its light
         # needs its blinds.
         channels = sorted(
-            area_entities(area).items(), key=lambda item: CHANNELS[item[0]].is_numeric
+            fitted_entities(area).items(), key=lambda item: CHANNELS[item[0]].is_numeric
         )
         for channel, entities in channels:
             for index, entity in enumerate(entities, start=1):
@@ -411,7 +411,7 @@ def generate(
                     )
                 )
         if people is not None:
-            for channel, entities in area_entities(area).items():
+            for channel, entities in fitted_entities(area).items():
                 spec = CHANNELS[channel]
                 for index, entity in enumerate(entities, start=1):
                     found = _activities(spec, history, index, entity)
