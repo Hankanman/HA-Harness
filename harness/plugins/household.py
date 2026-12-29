@@ -43,6 +43,7 @@ from ..profiles import (
     leave_out,
     resolve_profile,
 )
+from ..realism import command as realism_command
 from ..varied import command as invent_command
 from . import Plugin
 
@@ -805,6 +806,7 @@ class Household(Plugin):
 
         export_command.add_command(subparsers)
         invent_command.add_command(subparsers)
+        realism_command.add_command(subparsers)
 
         profiles = subparsers.add_parser("profiles", help="list the available profiles")
         profiles.set_defaults(func=cmd_profiles)

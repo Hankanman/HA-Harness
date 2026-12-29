@@ -318,6 +318,29 @@ Make up believable houses and write each to `FOLDER` as a profile file,
 
 A file that is already there is never written over.
 
+## `realism`
+
+```bash
+harness realism RECORDER [--homes N | --profile NAME_OR_FILE] [--days N]
+                [--exclude ENTITY ...] [--save FILE] [--seed N] [--time-zone ZONE] [--workers N]
+```
+
+Compare a real home's recorder with generated homes, by kind of sensor. It runs
+entirely on this machine and only reads the database. See
+[Checking realism](realism.md).
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `RECORDER` | | A Home Assistant SQLite database, `home-assistant_v2.db`. |
+| `--homes N` | `20` | How many [made-up homes](houses.md#made-up-houses) to compare it with, one per seed. |
+| `--profile NAME_OR_FILE` | | Compare it with this house instead, lived `--homes` times. |
+| `--days N` | `14` | How many of the recorder's last days to use. |
+| `--exclude ENTITY` | | Leave an entity out; `*` stands for anything. Repeat for more. |
+| `--save FILE` | | Write the figures as JSON too, to a new file. |
+| `--seed N` | `1234` | The first generated home's seed. |
+| `--time-zone ZONE` | `Europe/London` | The generated homes' time zone: give the real home's. |
+| `--workers N` | half the CPUs | How many processes to use. |
+
 ## `aod`
 
 ```bash

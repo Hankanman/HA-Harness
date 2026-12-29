@@ -51,6 +51,7 @@ nav:
       - Scoring: scoring.md
       - Scenarios: scenarios.md
       - Exporting homes: export.md
+      - Checking realism: realism.md
       - Putting your integration in: plugin-walkthrough.md
       - Plugins: plugins.md
   - Working on it:
