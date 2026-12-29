@@ -35,7 +35,7 @@ from ..profiles import (
     PULSE_ENTRY,
     ChannelSpec,
     Profile,
-    area_entities,
+    fitted_entities,
 )
 from ..spans import merge
 from ..timeline import Presence, Segment, area_presence, entries, exits, front_door
@@ -126,7 +126,7 @@ def _drawn_samples(
     model = spec.numeric
     assert model is not None
     if history.residents is not None and spec.model in environment.MODELS:
-        return environment.MODELS[spec.model](history, rng)
+        return environment.MODELS[spec.model](history, rng, spec)
     if spec.model == MODEL_POWER:
         return _power_samples(spec, history, rng)
     if spec.model == MODEL_WIFI:
@@ -135,7 +135,10 @@ def _drawn_samples(
     moment = history.start
     while moment < history.end:
         mean = model.mean(*head_count(moment))
-        value = round(rng.gauss(mean, model.sd), model.decimals)
+        if spec.drift is not None:
+            mean += spec.drift.at(moment)
+        sd = model.sd if spec.noise is None else spec.noise
+        value = round(rng.gauss(mean, sd), model.decimals)
         samples.append((moment, value))
         moment += SAMPLE_INTERVAL
     return samples
@@ -391,7 +394,7 @@ def generate(
         # States before readings: a room's CO2 needs its window, its light
         # needs its blinds.
         channels = sorted(
-            area_entities(area).items(), key=lambda item: CHANNELS[item[0]].is_numeric
+            fitted_entities(area).items(), key=lambda item: CHANNELS[item[0]].is_numeric
         )
         for channel, entities in channels:
             for index, entity in enumerate(entities, start=1):
@@ -408,7 +411,7 @@ def generate(
                     )
                 )
         if people is not None:
-            for channel, entities in area_entities(area).items():
+            for channel, entities in fitted_entities(area).items():
                 spec = CHANNELS[channel]
                 for index, entity in enumerate(entities, start=1):
                     found = _activities(spec, history, index, entity)

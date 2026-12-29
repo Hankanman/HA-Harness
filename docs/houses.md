@@ -69,7 +69,7 @@ rooms:
     sensors: {motion: 1, door: 1}
   lounge:                       # the key is the room's slug
     purpose: social             # what it is for
-    floor: ground               # ground, first or loft
+    floor: ground               # basement, ground, first or loft
     volume: 40                  # m³, for the air
     adjacent: [hall]
     sensors: {motion: 1, mmwave: 1, temperature: 1}
@@ -126,7 +126,7 @@ letters, digits and `_`, starting with a letter (`living_room`, not
 | `purpose` | required | What it is for: `social`, `food_prep`, `eating`, `sleeping`, `bathroom`, `working`, `passageway`, `utility`, `garage` and so on. Integrations may read it; Area Occupancy Detection does. |
 | `sensors` | required | `{kind: count}`, from the kinds [below](#sensor-kinds). |
 | `name` | the slug in title case | The area's name. |
-| `floor` | none | `ground`, `first` or `loft`. |
+| `floor` | none | `basement`, `ground`, `first` or `loft`. |
 | `volume` | `40` | Cubic metres, for CO2 and humidity. |
 | `adjacent` | `[]` | Neighbouring rooms, for integrations that use adjacency. |
 | `entrance` | `false` | The front door is here. At most one room. |
@@ -135,6 +135,8 @@ letters, digits and `_`, starting with a letter (`living_room`, not
 | `devices` | each sensor its own device | Groups of sensors that are one device: `[[motion:1, mmwave:1]]` for a multisensor. |
 | `faults` | `[]` | Misbehaving sensors: `{sensor: motion, index: 2, kind: dropouts}`. See [Faults](house-model.md#faults). |
 | `hold` | each kind's own | How long its PIRs and mmWaves hold on, in seconds: `{motion: 90}`. See [Hold times](house-model.md#hold-times). |
+| `noise` | each kind's own | How far its `temperature`, `humidity` and `co2` readings scatter, in their unit: `{co2: 30}`. See [Noise and drift](house-model.md#noise-and-drift). |
+| `drift` | none | How far those readings wander from the truth, likewise: `{co2: 80}`. |
 | `shares` | `[]` | Other rooms' sensors that are this room's too: `[kitchen.motion_1]`. See [Shared sensors](house-model.md#shared-sensors). |
 | `metadata` | tidy | What a sensor is called and says it is, for one that isn't set up neatly: `{motion_1: {name: Sensor 3, device_class: none}}`. See [Untidy sensors](house-model.md#untidy-sensors). |
 | `wifi_covers` | | Rooms a `wifi_clients` access point here can see. |
@@ -171,6 +173,7 @@ What each does is in [The simulated house](house-model.md#what-the-sensors-do).
 | `doors` | Pairs of rooms with a door between them; `elsewhere` is the garden or the street. People walk the shortest way through them. Without `doors`, every walk passes through a room called `hallway`. |
 | `unsensored` | Rooms people use that have no sensors (a utility room, a pantry). They aren't areas, but people go there. |
 | `places` | Maps the generic room names the built-in roles use (`hallway`, `kitchen`, `living_room`, `bathroom`, `study`, `utility`, `bedroom`) onto your rooms: `{living_room: lounge}`. Only needed with `role:` people. |
+| `also_used` | Rooms that residents with a `role:` use as well as those in `places`: `[laundry, loft_bathroom]`. How often goes by the room's `purpose`. Someone with `weights` of their own goes by those. |
 | `shut_to_pets` | Rooms a pet never follows anyone into. |
 
 ### People, visitors and pets
@@ -196,7 +199,8 @@ The built-in roles, as `family` and `couple` use them, are
 `shift_worker` and `home_worker` for residents, and `cleaner`, `guest`,
 `secondary_friend` and `infant_friend` for visitors. They follow the family's
 shared calendar (dinner, the school run, weekends away) and expect the rooms
-named in `places`.
+named in `places`. They never spend time in a room they don't know, such as a second
+bathroom, unless `also_used` lists it; they may still walk through it.
 
 ### For an integration
 
@@ -274,6 +278,34 @@ Every day is drawn from the seed and the date alone, so a history is
 repeatable. When a file is loaded every routine is tried on 400 days, to catch
 one that leaves a resident without a wake or bed time; that check uses one
 seed, so a rare branch can still fail later with another.
+
+## Made-up houses
+
+Something tuned on four houses may only work in them. `harness invent` makes up
+more, each an ordinary profile file to read, edit or live in:
+
+```bash
+harness invent houses --count 20                      # varied-1234 to varied-1253
+harness new --profile houses/varied-1240.yaml
+```
+
+The same seed gives the same house. They differ in:
+
+- **who lives there**: one person to a family of five, sharers and retired people,
+  who work out, at home or nights, study, or go to school; dogs and cats;
+  friends, cleaners and dog walkers;
+- **their weeks**: their own hours, meals, evenings out, weekends away and
+  holidays;
+- **the building**: flats to three storeys, now and then with a basement, open
+  plan or not, en suites, utilities, studies, and guest rooms that are hardly
+  used;
+- **the sensors**: a few or dozens. Most houses have rooms with sensors but
+  nothing that detects people, and many have rooms with no sensor at all;
+- **how good they are**: hold times, noise, drift, faults, untidy names, and
+  sometimes a Home Assistant that is off now and then.
+
+The proportions are believable guesses, not taken from any survey of homes. No
+real home was used.
 
 ## Profiles as code
 

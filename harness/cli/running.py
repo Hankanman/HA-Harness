@@ -76,6 +76,7 @@ def build(args: argparse.Namespace, available: dict[str, Plugin]) -> Instance:
         force=args.force,
         backfill=not getattr(args, "seed_db", False),
         until=args.until,
+        without=args.without,
     )
     rows = instance.meta["rows"]
     print(f"{colour('created', GREEN)} {path}")
@@ -90,6 +91,8 @@ def build(args: argparse.Namespace, available: dict[str, Plugin]) -> Instance:
         print(f"  integration   {name} {notes['version']}")
     if not instance.integrations:
         print("  integration   none")
+    if args.without:
+        print(f"  not told of   {', '.join(args.without)}")
     print(f"  time zone     {args.time_zone}")
     if instance.meta.get("seeding") == "backfill":
         print(f"  backfilled    {args.days} days, lived through Home Assistant")

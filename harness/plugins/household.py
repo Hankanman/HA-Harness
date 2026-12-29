@@ -2,8 +2,8 @@
 
 Asking for a profile (``new --profile``), or for anything that needs a
 lived-in house, installs this and the mock devices it moves. Its commands are
-the ones that need a house: ``simulate``, ``score``, ``compare``, ``scenario``
-and ``profiles``.
+the ones that need a house: ``simulate``, ``score``, ``compare``, ``scenario``,
+``export`` and ``profiles``.
 """
 
 from __future__ import annotations
@@ -33,9 +33,18 @@ from .. import (
     washing,
 )
 from ..client import Client
+from ..export import command as export_command
 from ..instance import Instance
 from ..instance.base import MARKER
-from ..profiles import DEFAULT_PROFILE, PROFILES
+from ..profiles import (
+    DEFAULT_PROFILE,
+    PROFILES,
+    ProfileError,
+    leave_out,
+    resolve_profile,
+)
+from ..realism import command as realism_command
+from ..varied import command as invent_command
 from . import Plugin
 
 
@@ -289,16 +298,30 @@ def _play_seed(
 
 def _compare(args: argparse.Namespace) -> None:
     """Live and score every version under every seed, and report."""
-    if len(args.versions) < 2 or len(set(args.versions)) < len(args.versions):
-        raise compare.CompareError("name two or more different versions")
+    without = tuple(args.without)
+    if len(set(args.versions)) < len(args.versions) or (
+        len(args.versions) < 2 and not without
+    ):
+        raise compare.CompareError(
+            "name two or more different versions, or one and what to try it --without"
+        )
     plan = _compare_plan(args)
+    try:  # before the build that has everything, which wouldn't notice
+        _ = leave_out(resolve_profile(plan.profile), without)
+    except ProfileError as err:
+        raise compare.CompareError(str(err)) from err
     asked = argparse.Namespace(integrations=args.versions)
     versions = [
-        compare.Version(label, plugin, source)
+        compare.Version(label, plugin, source, without=without)
         for label, (plugin, source) in zip(
             args.versions, cli.chosen_integrations(asked, args.available), strict=True
         )
     ]
+    if len(versions) == 1:
+        # The one version, with everything and then without.
+        (less,) = versions
+        label = f"{less.label} without {', '.join(without)}"
+        versions = [replace(less, without=()), replace(less, label=label)]
     warned: dict[str, None] = {}
 
     def warn(text: str) -> None:
@@ -624,7 +647,7 @@ class Household(Plugin):
     requires = ("devices",)
 
     def add_commands(self, subparsers: Any, available: Mapping[str, Plugin]) -> None:
-        """Add ``simulate``, ``score``, ``compare``, ``scenario`` and ``profiles``."""
+        """Add the commands that need a house."""
         sim = subparsers.add_parser(
             "simulate",
             help="drive a running instance's sensors in real time, following each "
@@ -780,6 +803,10 @@ class Household(Plugin):
         for plugin in available.values():
             plugin.add_build_arguments(script)
         script.set_defaults(func=cmd_scenario)
+
+        export_command.add_command(subparsers)
+        invent_command.add_command(subparsers)
+        realism_command.add_command(subparsers)
 
         profiles = subparsers.add_parser("profiles", help="list the available profiles")
         profiles.set_defaults(func=cmd_profiles)

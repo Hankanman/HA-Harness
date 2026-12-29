@@ -42,6 +42,7 @@ class Instance(Installed):
         force: bool = False,
         backfill: bool = False,
         until: datetime | None = None,
+        without: Sequence[str] = (),
     ) -> Instance:
         """Build a new instance directory, seeded and ready to start.
 
@@ -69,6 +70,7 @@ class Instance(Installed):
                 with the same ``until`` and ``seed`` live identical histories,
                 which is what pairs an A/B comparison; without it each build's
                 window starts a little later and its sensors differ.
+            without: Sensors the integrations aren't told of (``leave_out``).
 
         Returns:
             The created instance.
@@ -115,7 +117,7 @@ class Instance(Installed):
             backfill=backfill,
         )
         try:
-            setup = build.configure(base, builtins, integrations)
+            setup = build.configure(base, builtins, integrations, without=without)
             build.write_configuration(base, setup, port=port, frontend=frontend)
             rows = (
                 build.seed_database(base, setup, integrations)
@@ -144,6 +146,7 @@ class Instance(Installed):
                 "seeding": (
                     "backfill" if profile and backfill and days > 0 else "database"
                 ),
+                "without": list(without),
                 "time_zone": time_zone,
                 "port": port,
                 "frontend": frontend,

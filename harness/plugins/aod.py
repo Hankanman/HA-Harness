@@ -30,7 +30,13 @@ import re
 from typing import Any
 
 from .. import mock_config, storage
-from ..profiles import AreaSpec, Profile, area_entities, shared_entities
+from ..profiles import (
+    AreaSpec,
+    Profile,
+    area_entities,
+    fitted_entities,
+    shared_entities,
+)
 from ..timeline import VACATION_SENSOR
 from . import BuildContext, Configured, Plugin, PluginError, aod_tracker
 
@@ -226,7 +232,15 @@ def away_entity(profile: Profile) -> str | None:
             f"integrations.aod.{HOUSE_AWAY_ENTITY}: away mode can't follow {found}, "
             f"only something that is on or off ({', '.join(sorted(AWAY_DOMAINS))})"
         )
-    return found
+    # Left out (``--without``): then it follows nothing.
+    left_out = {
+        entity
+        for area in profile.areas
+        for channel, entities in fitted_entities(area).items()
+        for entity in entities
+        if entity not in area_entities(area).get(channel, [])
+    }
+    return None if found in left_out else found
 
 
 def _built(profile: Profile, name: str) -> str | None:
@@ -234,7 +248,7 @@ def _built(profile: Profile, name: str) -> str | None:
     room, _, sensor = name.partition(".")
     for area in profile.areas:
         if area.slug == room:
-            for channel, entities in area_entities(area).items():
+            for channel, entities in fitted_entities(area).items():
                 for index, entity in enumerate(entities, start=1):
                     if sensor == f"{channel}_{index}":
                         return entity

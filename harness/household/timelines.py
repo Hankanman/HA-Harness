@@ -117,13 +117,22 @@ def timelines(
     the seed and its date alone, so two windows that overlap agree on the
     overlap.
     """
-    whole = _whole_days(household, start=start, end=end, time_zone=time_zone, seed=seed)
     pets = {pet.slug for pet in household.pets}
-    return {
-        slug: _clip(joined, start, end)
-        for slug, joined in whole.items()
-        if slug not in pets
-    }
+    lives = everyone(household, start=start, end=end, time_zone=time_zone, seed=seed)
+    return {slug: stays for slug, stays in lives.items() if slug not in pets}
+
+
+def everyone(
+    household: Household,
+    *,
+    start: datetime,
+    end: datetime,
+    time_zone: str,
+    seed: int | str,
+) -> dict[str, list[Segment]]:
+    """:func:`timelines` with each pet's beside the people's."""
+    whole = _whole_days(household, start=start, end=end, time_zone=time_zone, seed=seed)
+    return {slug: _clip(joined, start, end) for slug, joined in whole.items()}
 
 
 def pet_timeline(

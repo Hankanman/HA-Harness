@@ -50,7 +50,7 @@ from .profiles import (
     Profile,
     entity_id,
 )
-from .score import TRUTH_FILE, TruthLog
+from .score import PET, RESIDENT, TRUTH_FILE, VISITOR, Stay, TruthLog
 
 #: The state a change gives an ``input_button`` helper: press it.
 PRESS = "press"
@@ -213,6 +213,44 @@ def _household_changes(
     return changes
 
 
+def who_was_where(
+    profile: Profile, *, start: datetime, end: datetime, time_zone: str, seed: str
+) -> dict[str, list[Stay]]:
+    """Everyone's stays over ``[start, end)``, pets included, by their id.
+
+    Empty for a house without a household: its rooms are occupied by no one
+    in particular.
+    """
+    people_home = profile.household
+    if people_home is None:
+        return {}
+    kinds = {
+        **{person.slug: RESIDENT for person in people_home.people},
+        **{person.slug: VISITOR for person in people_home.visitors},
+        **{pet.slug: PET for pet in people_home.pets},
+    }
+    rooms = {area.slug for area in profile.areas}
+    lives = household.everyone(
+        people_home, start=start, end=end, time_zone=time_zone, seed=seed
+    )
+    return {
+        slug: [
+            Stay(
+                segment.start,
+                segment.end,
+                kinds[slug],
+                segment.place
+                if segment.place in rooms or not segment.home
+                else household.ELSEWHERE,
+                asleep=segment.asleep,
+                activity=segment.label,
+            )
+            for segment in segments
+        ]
+        for slug, segments in lives.items()
+    }
+
+
 #: How long before a plan's start its sensors are lived, for the state they
 #: carry in: room air relaxes over hours, blinds and appliances over a day.
 WARM_UP = timedelta(hours=24)
@@ -261,8 +299,8 @@ def plan(
             history). Then only the numeric readings are restated at
             ``start``; a TV that is on, a washer mid-cycle or the lock are
             left as they are rather than reset.
-        truth: Where to record each area's real occupancy over the plan,
-            for ``harness score``.
+        truth: Where to record each area's real occupancy over the plan, and
+            who was where, for ``harness score``.
         cover: Whether to record the whole plan as covered by the truth. A
             live run says no and records coverage as it drives the changes,
             so what it never got to (it was killed) isn't claimed.
@@ -295,6 +333,13 @@ def plan(
         )
     if truth is not None and cover:
         truth.window(start, end)
+    if truth is not None:
+        everyone = who_was_where(
+            profile, start=start, end=end, time_zone=time_zone, seed=lives
+        )
+        for who, stays in everyone.items():
+            for stay in stays:
+                truth.person(who, stay)
     for area in profile.areas:
         generated = histories[area.slug]
         if truth is not None:

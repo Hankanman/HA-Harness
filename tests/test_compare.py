@@ -200,6 +200,35 @@ class TestCommand:
         record = json.loads((project / "out.json").read_text())
         assert [len(v["runs"]) for v in record["versions"]] == [2, 2]
 
+    def test_one_version_is_tried_with_everything_and_without(
+        self, project, built, monkeypatch
+    ) -> None:
+        good, told = compare.live, []
+
+        def live(path, plan, version, seed, warn):
+            told.append(version.without)
+            return good(path, plan, version, seed, warn)
+
+        monkeypatch.setattr(compare, "live", live)
+        argv = ["compare", PATHS[0], *ENTITY, "--seeds", "1", "--without", "motion"]
+        assert cli.main([*argv, "--save", "out.json"]) == 0
+        assert built == [(PATHS[0], 1234), (f"{PATHS[0]} without motion", 1234)]
+        assert told == [(), ("motion",)]
+        record = json.loads((project / "out.json").read_text())
+        assert [v["without"] for v in record["versions"]] == [[], ["motion"]]
+
+    def test_several_versions_all_do_without(self, project, built, monkeypatch) -> None:
+        good, told = compare.live, []
+
+        def live(path, plan, version, seed, warn):
+            told.append(version.without)
+            return good(path, plan, version, seed, warn)
+
+        monkeypatch.setattr(compare, "live", live)
+        argv = ["compare", *PATHS, *ENTITY, "--seeds", "1", "--without", "motion"]
+        assert cli.main(argv) == 0
+        assert told == [("motion",), ("motion",)]
+
     def test_keep_keeps_the_instances(self, project, built) -> None:
         assert cli.main(["compare", *PATHS, *ENTITY, "--seeds", "1", "--keep"]) == 0
         assert len(list((project / "instances").iterdir())) == len(built) == 2
@@ -246,6 +275,7 @@ class TestCommand:
             ([PATHS[0], *ENTITY], "two or more"),
             ([PATHS[0], PATHS[0], *ENTITY], "two or more"),
             ([*PATHS], "pass --entity"),
+            ([PATHS[0], *ENTITY, "--without", "sonar"], "no 'sonar' to leave out"),
             ([*PATHS, "--entity", "nope"], "needs {area}"),
             ([*PATHS, *ENTITY, "--days", "0"], "--days"),
             ([*PATHS, *ENTITY, "--days", "2", "--score-days", "3"], "--score-days"),

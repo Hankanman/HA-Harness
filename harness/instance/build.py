@@ -8,6 +8,7 @@ from typing import Any
 
 from .. import history, mock_config, plugins, sections, sources, storage
 from ..plugins import BuildContext, LocalIntegration, Plugin, PluginError
+from ..profiles import ProfileError, leave_out
 from ..sources import Source
 from .base import InstanceError
 
@@ -50,9 +51,16 @@ def _add_sections(setup: Setup, config: dict[str, Any], who: str) -> None:
 
 
 def configure(
-    base: BuildContext, builtins: Sequence[Plugin], integrations: Integrations
+    base: BuildContext,
+    builtins: Sequence[Plugin],
+    integrations: Integrations,
+    *,
+    without: Sequence[str] = (),
 ) -> Setup:
     """Install each integration and have everything describe what it needs.
+
+    The integrations aren't told of the sensors ``without`` names, which the
+    harness's own parts build all the same.
 
     Raises:
         InstanceError: If an integration can't be installed or set up.
@@ -62,6 +70,14 @@ def configure(
         configured = builtin.configure(base)
         setup.entries.extend(configured.entries)
         _add_sections(setup, configured.config, builtin.name)
+    told = base
+    if without:
+        if base.profile is None:
+            raise InstanceError("--without leaves out a house's sensors; give a house")
+        try:
+            told = replace(base, profile=leave_out(base.profile, without))
+        except ProfileError as err:
+            raise InstanceError(f"--without: {err}") from err
     try:
         for plugin, source in integrations:
             if plugin.name in setup.installed:
@@ -69,7 +85,7 @@ def configure(
             version = sources.install(
                 source, plugin.domain, base.config_dir, plugin.release_asset
             )
-            context = replace(base, code_dir=base.code_dir / plugin.domain)
+            context = replace(told, code_dir=base.code_dir / plugin.domain)
             configured = plugin.configure(context)
             setup.entries.extend(configured.entries)
             _add_sections(setup, configured.config, plugin.name)

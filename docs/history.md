@@ -183,6 +183,6 @@ page move. A run at speed doesn't write the truth, so it can't be scored.
 ## The truth
 
 The backfill and the real-time simulation write what they drove to the
-instance's `truth.jsonl`: when each room was occupied, and when people were
-doing the things partial sensors are tied to. That is what
+instance's `truth.jsonl`: when each room was occupied, where each person
+and pet was, and when people were doing the things partial sensors are tied to. That is what
 [`score`](scoring.md) grades against.

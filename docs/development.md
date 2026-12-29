@@ -36,8 +36,10 @@ scripts/check.sh        # all of the above, a real boot and a build
 No test starts a real Home Assistant. `scripts/check.sh` does: it builds a bare
 instance (`new --name boot --with none --days 0 --detach --no-simulate`),
 checks its log for `No module named` (instances boot with `--skip-pip`, so a
-missing companion pin shows there), destroys it and runs `uv build`. CI runs
-`check.sh` in full — tests, lint, typecheck, boot and build — on every push to
+missing companion pin shows there) and destroys it. It then lives four short
+homes and checks that [`harness export`](export.md) gives the same states
+(`scripts/check_export.py`), and runs `uv build`. CI runs
+`check.sh` in full — tests, lint, typecheck, boot, export and build — on every push to
 `main`, `next` and every pull request, then installs the built wheel into a clean
 environment and runs `harness --help`, `profiles` and `plugins` from it, so a
 packaging regression fails CI rather than at release time. The bump and release

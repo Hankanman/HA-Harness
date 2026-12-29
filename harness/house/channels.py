@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from datetime import datetime
+from math import pi, sin
 
 PULSE_ENTRY = "entry"
 PULSE_CROSSING = "crossing"
@@ -55,6 +57,30 @@ MODEL_CO2 = "co2"
 MODEL_TEMPERATURE = "temperature"
 MODEL_HUMIDITY = "humidity"
 MODEL_LIGHT = "light"
+
+
+@dataclass(frozen=True, slots=True)
+class Drift:
+    """How a numeric sensor's readings wander from the truth.
+
+    Slowly up and down again, over weeks. It is worked out from the moment
+    alone, so that a history made a window at a time carries on smoothly.
+
+    Attributes:
+        amount: The furthest it gets, in the sensor's unit.
+        days: How long it takes to get there, back, as far the other way and
+            back again.
+        phase: Where in that it is at the epoch, in turns.
+    """
+
+    amount: float
+    days: float
+    phase: float
+
+    def at(self, moment: datetime) -> float:
+        """How far out the sensor reads at a moment."""
+        turns = moment.timestamp() / 86400 / self.days + self.phase
+        return self.amount * sin(2 * pi * turns)
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,6 +205,9 @@ class ChannelSpec:
             through is one the seat is used in at all.
         min_stay_minutes: For ``MODEL_SEAT``, how long a stay must be before
             anyone sits.
+        noise: How far apart a numeric sensor's readings of the same air are
+            (one standard deviation, in its unit); ``None`` for its kind's own.
+        drift: How its readings wander from the truth, if they do.
     """
 
     domain: str
@@ -206,6 +235,8 @@ class ChannelSpec:
     onset_share: float = 1.0
     use_share: float = 1.0
     min_stay_minutes: float = 0.0
+    noise: float | None = None
+    drift: Drift | None = None
 
     @property
     def is_numeric(self) -> bool:
@@ -538,6 +569,13 @@ CHANNELS: dict[str, ChannelSpec] = {
 #: The kinds whose hold time a house can set.
 HOLD_CHANNELS = frozenset(
     kind for kind, spec in CHANNELS.items() if spec.model in (MODEL_PIR, MODEL_MMWAVE)
+)
+
+#: The kinds whose noise and drift a house can set.
+AIR_CHANNELS = frozenset(
+    kind
+    for kind, spec in CHANNELS.items()
+    if spec.model in (MODEL_CO2, MODEL_HUMIDITY, MODEL_TEMPERATURE)
 )
 
 

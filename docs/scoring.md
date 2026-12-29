@@ -123,6 +123,18 @@ that already had uncommitted changes.
 To compare them over one fixed situation instead of days drawn at random, give it
 a [scenario](scenarios.md#comparing-versions-over-it) with `--scenario FILE`.
 
+### With and without a sensor
+
+To see how much an integration relies on a kind of sensor, give one version and
+what to leave out:
+
+```bash
+harness compare aod@ref:next --without motion
+```
+
+It lives the same days twice, told of everything and then not of the motion
+sensors. See [Leaving sensors out](commands.md#leaving-sensors-out).
+
 ### By hand
 
 To look into two instances yourself, build each with the same `--seed` and
@@ -179,6 +191,7 @@ written:
 | `{"gap": [start, end]}` | Time not driven (a pause, a stop), taken out of what came before. |
 | `{"area": "Study", "span": [start, end]}` | Someone was in the area (by name). |
 | `{"activity": {"kind": "work", "area": "Study", "span": [start, end]}}` | Someone was doing something a partial sensor is tied to. |
+| `{"person": {"id": "nurse", "kind": "resident", "place": "bedroom", "asleep": true, "activity": "asleep", "span": [start, end]}}` | Where one person or pet was. |
 
 Times are ISO 8601 with a UTC offset. The activity kinds so far:
 
@@ -193,9 +206,17 @@ Times are ISO 8601 with a UTC offset. The activity kinds so far:
 | `laundry` | Someone in the utility room (the machines run with nobody there) | washer, dryer |
 | `showering`, `bathing` | A stay labelled `getting ready` or `shower`, or `bath` | damp bathrooms, `--washing` |
 
+A `person` record's `kind` is `resident`, `visitor` or `pet`; a pet is never
+occupancy. Its `place` is the id of a room in the profile (not its name), `out`,
+or `elsewhere`: at home, but in none of the profile's rooms. Its `activity` is
+in the routine's own words and often empty. Between them, one person's records
+cover all the time the harness drove. A house without a household has none, and
+neither does time a [scenario](scenarios.md) played, as a script says which rooms
+are occupied but not by whom.
+
 Read it with `harness.score.read_truth(path)`, which returns a `Truth` with
-`covered`, `occupied` (by area name) and `activities` (by `(area name, kind)`),
-and skips record types it doesn't know. A sensor's own on-spans are not in the
+`covered`, `occupied` (by area name), `activities` (by `(area name, kind)`) and
+`people` (each one's stays, by id), and skips record types it doesn't know. A sensor's own on-spans are not in the
 truth; they are in the recorder. A grader of your own works out "sensor off
 while occupied" and "sensor on while empty" from the two.
 

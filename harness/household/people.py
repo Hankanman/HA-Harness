@@ -106,6 +106,9 @@ class Person:
     #: ``"morning"``, ``"day"``, ``"evening"`` and ``"late"``, a weight per
     #: place (``all_day`` builds one that doesn't change).
     weights: dict[str, dict[str, float]] | None = None
+    #: Rooms they use besides those they have weights for, and how likely each
+    #: is, on the same scale. Less so late in the day.
+    also_used: dict[str, float] = field(default_factory=dict)
     #: A pet only: whom it keeps company, first come first. It is wherever
     #: the first of them at home is, asleep or not, and goes by ``weights``
     #: when none of them is.

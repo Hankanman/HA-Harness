@@ -21,6 +21,7 @@ Create an instance, give it its history, and start it.
 ```bash
 harness new [--name NAME | --dir DIR] [--with INTEGRATION ...] [--profile NAME_OR_FILE]
             [--days N] [--seed N] [--until TIME] [--time-zone ZONE] [--port N]
+            [--without SENSOR ...]
             [--no-frontend] [--force] [--no-start] [--detach] [--seed-db] [--no-simulate]
 ```
 
@@ -32,6 +33,7 @@ harness new [--name NAME | --dir DIR] [--with INTEGRATION ...] [--profile NAME_O
 | `--seed N` | `1234` | The history's random seed. |
 | `--until TIME` | now | End the history at this ISO time, which must carry an offset (`2026-12-01T00:00:00+00:00`). Two builds with the same `--seed` and `--until` live identical histories. |
 | `--time-zone ZONE` | `Europe/London` | The instance's IANA time zone. Routines run on local time, so a zone with daylight saving tests more. |
+| `--without SENSOR` | | Don't tell the integration of a sensor; repeat for more. See [below](#leaving-sensors-out). |
 | `--port N` | `0` | The port to listen on; `0` picks a free one, kept from then on. |
 | `--no-frontend` | | Leave the frontend out, for a faster boot: API only. |
 | `--force` | | Replace an existing instance of the same name, stopping it first. |
@@ -70,6 +72,22 @@ Each instance records every integration's source and version in its
 `harness.json`. A restored snapshot reinstalls the same code for a release (by
 its tag) or a git ref (by its commit). A linked directory is linked again, so it
 runs whatever that directory holds now.
+
+### Leaving sensors out
+
+`--without` builds the same house with the same history, but doesn't tell the
+integration of some of its sensors:
+
+| Value | Leaves out |
+| --- | --- |
+| `motion` | Every sensor of that [kind](houses.md), in every room. `mmwave` is every kind of mmWave. |
+| `kitchen.motion` | Every one in that room. |
+| `kitchen.motion_1` | That one. |
+
+Taking a sensor out of the house file instead would change what the others in
+its room do. The sensors left out are still in Home Assistant, working, so an
+integration that looks for entities itself can still find them. What isn't a
+room's sensor, such as people and their sleep sensors, can't be left out.
 
 ## `start`
 
@@ -213,11 +231,12 @@ See [Scoring](scoring.md).
 ## `compare`
 
 ```bash
-harness compare VERSION VERSION [VERSION ...] [--profile NAME_OR_FILE] [--days N] [--score-days N]
+harness compare VERSION [VERSION ...] [--profile NAME_OR_FILE] [--days N] [--score-days N]
                 [--seeds N] [--seed N] [--until TIME] [--time-zone ZONE]
-                [--entity TEMPLATE] [--min-visit S] [--save FILE] [--keep]
-harness compare VERSION VERSION [VERSION ...] --scenario FILE
+                [--entity TEMPLATE] [--min-visit S] [--save FILE] [--keep] [--without SENSOR ...]
+harness compare VERSION [VERSION ...] --scenario FILE
                 [--seeds N] [--seed N] [--time-zone ZONE] [--entity TEMPLATE] [--save FILE] [--keep]
+                [--without SENSOR ...]
 ```
 
 Live the same days with two or more versions of an integration, over several
@@ -232,6 +251,7 @@ seeds, and score them side by side. A `VERSION` is anything `new --with` takes:
 | `--seed N` | `1234` | The first seed. |
 | `--until TIME` | the last full hour | When the days end. |
 | `--scenario FILE` | | Play this [scenario](scenarios.md#comparing-versions-over-it) in every version at once and score that. The house and the days come from the file. |
+| `--without SENSOR` | | [Leave sensors out](#leaving-sensors-out) of what every version is told. With one `VERSION`, compare it with everything and without them. |
 | `--entity`, `--min-visit` | | As for `score`. |
 | `--save FILE` | | Write every seed's scores, and what was run, as JSON. |
 | `--keep` | | Keep the instances (`instances/compare-...`). |
@@ -260,6 +280,66 @@ integration made of it.
 Plugins' options for `new` work here too. Exits with status 2 if the file can't
 be used or the script can't be played as written; the instance is then left to
 look into.
+
+## `export`
+
+```bash
+harness export FOLDER [--profile NAME_OR_FILE ...] [--seeds N] [--varied N]
+               [--seed N] [--days N] [--until TIME] [--time-zone ZONE] [--workers N]
+```
+
+Write many homes' sensor events, and the true answers, to a new folder, without
+running Home Assistant. See [Exporting homes](export.md).
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--profile NAME_OR_FILE` | `family`, unless `--varied` is given | The house, as for `new`. Repeat for more. |
+| `--varied N` | none | And this many [made-up houses](houses.md#made-up-houses), each its own, one per seed. |
+| `--seeds N` | `1` | How many homes of each house, one per seed, counting up from `--seed`. |
+| `--seed N` | `1234` | The first seed. |
+| `--days N` | `30` | How many days each lives. |
+| `--until TIME` | today, 00:00 UTC | When the days end. |
+| `--time-zone ZONE` | `Europe/London` | As for `new`. |
+| `--workers N` | half the CPUs | How many processes to use. |
+
+## `invent`
+
+```bash
+harness invent FOLDER [--seed N] [--count N]
+```
+
+Make up believable houses and write each to `FOLDER` as a profile file,
+`varied-<seed>.yaml`. See [Made-up houses](houses.md#made-up-houses).
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--seed N` | `1234` | The first house. |
+| `--count N` | `1` | How many, one per seed, counting up from `--seed`. |
+
+A file that is already there is never written over.
+
+## `realism`
+
+```bash
+harness realism RECORDER [--homes N | --profile NAME_OR_FILE] [--days N]
+                [--exclude ENTITY ...] [--save FILE] [--seed N] [--time-zone ZONE] [--workers N]
+```
+
+Compare a real home's recorder with generated homes, by kind of sensor. It runs
+entirely on this machine and only reads the database. See
+[Checking realism](realism.md).
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `RECORDER` | | A Home Assistant SQLite database, `home-assistant_v2.db`. |
+| `--homes N` | `20` | How many [made-up homes](houses.md#made-up-houses) to compare it with, one per seed. |
+| `--profile NAME_OR_FILE` | | Compare it with this house instead, lived `--homes` times. |
+| `--days N` | `14` | How many of the recorder's last days to use. |
+| `--exclude ENTITY` | | Leave an entity out; `*` stands for anything. Repeat for more. |
+| `--save FILE` | | Write the figures as JSON too, to a new file. |
+| `--seed N` | `1234` | The first generated home's seed. |
+| `--time-zone ZONE` | `Europe/London` | The generated homes' time zone: give the real home's. |
+| `--workers N` | half the CPUs | How many processes to use. |
 
 ## `aod`
 
