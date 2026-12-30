@@ -277,6 +277,7 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
             "sees_still",
             "flickers",
             "covers",
+            "sees_into",
             "used_by",
             "mid_stay",
             "leads_to",
@@ -441,6 +442,7 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
         ),
         flickers=_flickers(spec.get("flickers", {}), f"{where}.flickers", sensors),
         covers=_covers(spec.get("covers", {}), f"{where}.covers", sensors),
+        sees_into=_sees_into(spec.get("sees_into", {}), f"{where}.sees_into", sensors),
         used_by=_used_by(spec.get("used_by", {}), f"{where}.used_by", sensors),
         mid_stay=_mid_stay(
             spec.get("mid_stay", {}), f"{where}.mid_stay", slug, sensors, appliances
@@ -667,6 +669,23 @@ def _covers(
         if not spots or set(spots) - set(SPOTS):
             raise ProfileError(f"{here}: a list of any of {', '.join(SPOTS)}")
         found[f"{channel}:{index}"] = spots
+    return found
+
+
+def _sees_into(
+    value: Any, where: str, sensors: Mapping[str, Any]
+) -> dict[str, tuple[str, ...]]:
+    """The other rooms some of its PIRs and mmWaves see, by ``channel:index``."""
+    found: dict[str, tuple[str, ...]] = {}
+    for key, raw in _mapping(value, where).items():
+        here = f"{where}.{key}"
+        channel, index = _numbered(str(key), here, sensors)
+        if channel not in HOLD_CHANNELS:
+            raise ProfileError(f"{here}: only a PIR or an mmWave sees another room")
+        rooms = _names(raw, here)
+        if not rooms or len(set(rooms)) < len(rooms):
+            raise ProfileError(f"{here}: a list of other rooms, each once")
+        found[f"{channel}:{index}"] = rooms
     return found
 
 
@@ -979,6 +998,24 @@ def _check_leads_to(
                 raise ProfileError(f"{where}: no room {other!r} ({known})")
 
 
+def _check_sees_into(
+    areas: Mapping[str, AreaSpec], spaces: Collection[str], *, lived_in: bool
+) -> None:
+    """A sensor sees into other rooms of a house people live in."""
+    for area in areas.values():
+        for key, others in area.sees_into.items():
+            where = f"rooms.{area.slug}.sees_into.{key.replace(':', '_')}"
+            if not lived_in:
+                raise ProfileError(f"{where}: it takes people to see")
+            for other in others:
+                if other == area.slug:
+                    raise ProfileError(f"{where}: it sees its own room already")
+                if other not in spaces:
+                    raise ProfileError(
+                        f"{where}: no room {other!r} ({', '.join(spaces)})"
+                    )
+
+
 def _check_shares(areas: Mapping[str, AreaSpec]) -> None:
     """Shared sensors are other rooms' sensors, each shared once."""
     for area in areas.values():
@@ -1171,6 +1208,7 @@ def _profile(data: Mapping[str, Any], *, thorough: bool = True) -> Profile:
             raise ProfileError("people: someone has to live there")
         _check_used_by(areas, ())
         _check_leads_to(areas, spaces, lived_in=False)
+        _check_sees_into(areas, spaces, lived_in=False)
         for area in areas.values():
             if area.occupancy is None:
                 raise ProfileError(
@@ -1191,6 +1229,7 @@ def _profile(data: Mapping[str, Any], *, thorough: bool = True) -> Profile:
     _check_follows(residents, visitors, pets, ids)
     _check_used_by(areas, [p.slug for p in (*residents, *visitors)])
     _check_leads_to(areas, spaces, lived_in=True)
+    _check_sees_into(areas, spaces, lived_in=True)
     description = str(data["description"])
     return Profile(
         name=name,

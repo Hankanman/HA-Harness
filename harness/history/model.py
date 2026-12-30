@@ -111,6 +111,8 @@ class AreaHistory:
         residents: The household, if the profile has one.
         pet: The pet's stays in this area. Never occupancy, but it trips
             motion sensors.
+        beside: The other rooms any of its sensors see into, by slug: who was
+            in them, and no sensors.
         activities: When someone was doing an activity here (a segment
             label such as ``"work"``), for each activity a partial-coverage
             sensor in the area is tied to. Written to the truth.
@@ -132,6 +134,7 @@ class AreaHistory:
     people: dict[str, list[Segment]] = field(default_factory=dict)
     residents: Residents | None = None
     pet: list[Segment] = field(default_factory=list)
+    beside: dict[str, AreaHistory] = field(default_factory=dict)
     activities: dict[str, list[tuple[datetime, datetime]]] = field(default_factory=dict)
     sensors: list[SensorHistory] = field(default_factory=list)
     slot_occupied_seconds: dict[tuple[int, int], float] = field(default_factory=dict)

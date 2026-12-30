@@ -215,6 +215,7 @@ class ChannelSpec:
             stopped moving, in minutes; ``None`` for one that never loses them.
         flicker: How it comes and goes while someone sits still, if it does.
         covers: The parts of the room an mmWave sees (``SPOTS``); empty for all.
+        sees_into: The other rooms a PIR or mmWave sees as well as its own.
         used_by: Whose seat or computer it is, by id; ``None`` for anyone's.
         mid_stay: How many times an hour someone awake in the room uses it and
             stays there; ``None`` for never.
@@ -269,6 +270,7 @@ class ChannelSpec:
     sees_still: float | None = None
     flicker: Flicker | None = None
     covers: tuple[str, ...] = ()
+    sees_into: tuple[str, ...] = ()
     used_by: str | None = None
     mid_stay: float | None = None
     leads_to: str | None = None

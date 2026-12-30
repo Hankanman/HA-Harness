@@ -2,7 +2,7 @@
 
 ``imperfect`` takes a finished house and changes only what is fitted in rooms that
 have sensors already: how well each mmWave sees someone who sits still, which part of
-the room it covers, and what else beside it says someone is there. ``lifelike`` also
+the room it covers, and what else beside it says someone is there. ``lifelike`` also has some see into the room next door,
 has some mmWaves flicker and some PIRs hold on again, and has people use doors, buttons and appliances while they stay in a room. Nobody's life
 and no room changes, so a seed's houses have the same truth at every level.
 
@@ -19,7 +19,7 @@ from dataclasses import dataclass
 import random
 from typing import Any, cast
 
-from ..house.channels import BED, DESK, SEATS, STILL_CHANNELS
+from ..house.channels import BED, DESK, HOLD_CHANNELS, SEATS, STILL_CHANNELS
 from .rooms import ELSEWHERE
 
 PLAIN = "plain"
@@ -136,6 +136,7 @@ def imperfect(house: dict[str, Any], level: str, rng: random.Random) -> None:
         if used_by:
             room["used_by"] = used_by
     if level == LIFELIKE:
+        _open_plan(house, rng)
         for slug, room in house["rooms"].items():
             _lived_in(slug, room, house["layout"]["doors"], rng)
             _flickers(room, rng)
@@ -202,6 +203,31 @@ def _retriggers(room: dict[str, Any], rng: random.Random) -> None:
     each = [f"motion_{n}" for n in range(1, room["sensors"].get("motion", 0) + 1)]
     if found := [name for name in each if rng.random() < _RETRIGGER]:
         room["retriggers"] = found
+
+
+#: How many pairs of rooms people sit, cook and eat in have a wide opening between
+#: them, and how many of the sensors either side see through it.
+_OPEN, _THROUGH = 0.3, 0.7
+
+
+def _open_plan(house: dict[str, Any], rng: random.Random) -> None:
+    """Some presence sensors see into the room next to theirs."""
+    rooms = house["rooms"]
+    for pair in house["layout"]["doors"]:
+        if any(
+            slug not in rooms
+            or rooms[slug]["purpose"] not in ("social", "food_prep", "eating")
+            for slug in pair
+        ):
+            continue
+        if rng.random() >= _OPEN:
+            continue
+        for slug, other in (pair, pair[::-1]):
+            for kind, count in rooms[slug]["sensors"].items():
+                for n in range(1, count + 1) if kind in HOLD_CHANNELS else ():
+                    if rng.random() < _THROUGH:
+                        seen = rooms[slug].setdefault("sees_into", {})
+                        seen.setdefault(f"{kind}_{n}", []).append(other)
 
 
 __all__ = ["LEVELS", "PLAIN", "imperfect"]

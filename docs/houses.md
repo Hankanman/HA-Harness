@@ -136,6 +136,7 @@ letters, digits and `_`, starting with a letter (`living_room`, not
 | `sees_still` | never loses anyone | How long its mmWaves go on seeing someone who sits still, in minutes: `{mmwave: 10}`. See [Losing someone who sits still](house-model.md#losing-someone-who-sits-still). |
 | `flickers` | steady | An mmWave that comes and goes while someone sits still: `{mmwave_1: {sees: 30, loses: 20}}`. See [Flickering](house-model.md#flickering). |
 | `covers` | the whole room | Which part of the room an mmWave sees: `{mmwave_2: [desk]}`. See [Sensors that see different things](house-model.md#sensors-that-see-different-things). |
+| `sees_into` | its own room only | Other rooms a PIR or mmWave also sees: `{motion_1: [dining_room]}`. See [Seeing into the next room](house-model.md#seeing-into-the-next-room). |
 | `used_by` | anyone | Whose a seat or a computer is, by id: `{chair_1: sam}`. |
 | `mid_stay` | never | How often someone who stays in the room uses its buttons, doors and appliances, in times an hour: `{button: 0.5}`. See [Using a room without leaving it](house-model.md#using-a-room-without-leaving-it). |
 | `leads_to` | the way in | Where a door leads: another room, or `elsewhere` for the garden: `{door_1: elsewhere}`. |
@@ -328,7 +329,8 @@ harness invent rough --count 20 --sensors rough
 
 `--sensors lifelike` has presence sensors like `rough`'s, but one in five
 [flickers](house-model.md#flickering) instead; half its PIRs
-[hold on again](house-model.md#hold-times) while someone is busy, and people
+[hold on again](house-model.md#hold-times) while someone is busy; some of either
+[see into the next room](house-model.md#seeing-into-the-next-room); and people
 [use the room while they stay in it](house-model.md#using-a-room-without-leaving-it):
 they press buttons, switch lamps and shut doors without leaving, and a kitchen's door
 sensor may be on the back door. It is **still being added to**, so the same seed may

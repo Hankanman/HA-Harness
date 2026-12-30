@@ -123,6 +123,7 @@ class AreaSpec:
             moving, in minutes, likewise.
         flickers: How they come and go while someone sits still, likewise.
         covers: The parts of the room they see, likewise.
+        sees_into: The other rooms its PIRs and mmWaves see, likewise.
         used_by: Whose its seats and computers are, likewise.
         mid_stay: How many times an hour someone who stays in the room uses its
             buttons, doors and appliances, likewise.
@@ -168,6 +169,9 @@ class AreaSpec:
     covers: Mapping[str, tuple[str, ...]] = field(
         default_factory=dict[str, tuple[str, ...]]
     )
+    sees_into: Mapping[str, tuple[str, ...]] = field(
+        default_factory=dict[str, tuple[str, ...]]
+    )
     used_by: Mapping[str, str] = field(default_factory=dict[str, str])
     mid_stay: Mapping[str, float] = field(default_factory=dict[str, float])
     leads_to: Mapping[str, str] = field(default_factory=dict[str, str])
@@ -211,6 +215,8 @@ class AreaSpec:
             spec = replace(spec, sees_still=minutes)
         if (flicker := self.flickers.get(key)) is not None:
             spec = replace(spec, flicker=flicker)
+        if key in self.sees_into:
+            spec = replace(spec, sees_into=self.sees_into[key])
         if key in self.covers or key in self.used_by:
             spec = replace(
                 spec, covers=self.covers.get(key, ()), used_by=self.used_by.get(key)
