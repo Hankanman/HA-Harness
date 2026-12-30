@@ -136,6 +136,8 @@ letters, digits and `_`, starting with a letter (`living_room`, not
 | `sees_still` | never loses anyone | How long its mmWaves go on seeing someone who sits still, in minutes: `{mmwave: 10}`. See [Losing someone who sits still](house-model.md#losing-someone-who-sits-still). |
 | `covers` | the whole room | Which part of the room an mmWave sees: `{mmwave_2: [desk]}`. See [Sensors that see different things](house-model.md#sensors-that-see-different-things). |
 | `used_by` | anyone | Whose a seat or a computer is, by id: `{chair_1: sam}`. |
+| `mid_stay` | never | How often someone who stays in the room uses its buttons, doors and appliances, in times an hour: `{button: 0.5}`. See [Using a room without leaving it](house-model.md#using-a-room-without-leaving-it). |
+| `leads_to` | the way in | Where a door leads: another room, or `elsewhere` for the garden: `{door_1: elsewhere}`. |
 | `faults` | `[]` | Misbehaving sensors: `{sensor: motion, index: 2, kind: dropouts}`. See [Faults](house-model.md#faults). |
 | `hold` | each kind's own | How long its PIRs and mmWaves hold on, in seconds: `{motion: 90}`. See [Hold times](house-model.md#hold-times). |
 | `noise` | each kind's own | How far its `temperature`, `humidity` and `co2` readings scatter, in their unit: `{co2: 30}`. See [Noise and drift](house-model.md#noise-and-drift). |
@@ -322,11 +324,17 @@ harness invent rough --count 20 --sensors rough
 - some [cover part of the room](house-model.md#sensors-that-see-different-things), and
   some have another mmWave, a bed pad, a sofa, chair or computer sensor beside them.
 
+`--sensors lifelike` has presence sensors like `rough`'s, and people
+[use the room while they stay in it](house-model.md#using-a-room-without-leaving-it):
+they press buttons, switch lamps and shut doors without leaving, and a kitchen's door
+sensor may be on the back door. It is **still being added to**, so the same seed may
+give other sensors in the next release. `plain`, `mild` and `rough` stay as they are.
+
 It is the same house with the same people, who live the same days, so you can compare
 good sensors with bad ones. A room's other sensors stay as they are, but for the noise of
-its temperature, humidity and CO2 where a second mmWave is added. Keep a seed's plain,
-mild and rough homes on the same side of a split: they are one home, though their `like`
-can differ.
+its temperature, humidity and CO2 where a second mmWave is added. Keep a seed's homes
+of every level on the same side of a split: they are one home, though their `like` can
+differ.
 
 The proportions are believable guesses, not taken from any survey of homes. No
 real home was used.

@@ -121,6 +121,9 @@ class AreaSpec:
             moving, in minutes, likewise.
         covers: The parts of the room they see, likewise.
         used_by: Whose its seats and computers are, likewise.
+        mid_stay: How many times an hour someone who stays in the room uses its
+            buttons, doors and appliances, likewise.
+        leads_to: Where its doors lead, likewise: a room, or ``elsewhere``.
         left_out: Its sensors, by ``"channel:index"``, that integrations aren't
             told of (``leave_out``). They are there and work all the same.
         shares: Other rooms' sensors that are listed in this one too, as
@@ -161,6 +164,8 @@ class AreaSpec:
         default_factory=dict[str, tuple[str, ...]]
     )
     used_by: Mapping[str, str] = field(default_factory=dict[str, str])
+    mid_stay: Mapping[str, float] = field(default_factory=dict[str, float])
+    leads_to: Mapping[str, str] = field(default_factory=dict[str, str])
     left_out: frozenset[str] = frozenset()
     metadata: Mapping[str, Mapping[str, str | None]] = field(
         default_factory=dict[str, Mapping[str, str | None]]
@@ -200,6 +205,12 @@ class AreaSpec:
         if key in self.covers or key in self.used_by:
             spec = replace(
                 spec, covers=self.covers.get(key, ()), used_by=self.used_by.get(key)
+            )
+        if key in self.mid_stay or key in self.leads_to:
+            spec = replace(
+                spec,
+                mid_stay=self.mid_stay.get(key),
+                leads_to=self.leads_to.get(key),
             )
         return spec
 
