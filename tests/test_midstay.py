@@ -27,7 +27,7 @@ rooms:
     HALL
   kitchen:
     purpose: food_prep
-    sensors: {door: 2, button: 1, appliance: 3, motion: 1, temperature: 1}
+    sensors: {door: 2, button: 1, appliance: 3, motion: 1, window: 1, co2: 1}
     appliances: [kettle, lamp, oven]
     KITCHEN
   lounge:
@@ -95,6 +95,33 @@ def test_things_are_used_by_people_who_stay(name: str) -> None:
     was = {m for m in _changes(before, name) if _settled(before, m)}
     now = {m for m in _changes(after, name) if _settled(after, m)}
     assert len(now) > len(was) + 40
+
+
+def test_windows_are_moved_by_someone_there() -> None:
+    def alone(room: AreaHistory) -> tuple[int, int]:
+        """How many changes there are, and how many with nobody there."""
+        changes = _changes(room, "window_1")
+        return len(changes), sum(
+            not any(r.start <= at <= r.end for r in room.occupied) for at in changes
+        )
+
+    count, empty = alone(_live()["kitchen"])
+    assert empty > count / 3
+    room = _live("mid_stay: {window: 0.3}")["kitchen"]
+    count, empty = alone(room)
+    assert count > 20
+    assert empty == 0
+    # Some are left open when they go.
+    left = [r.end for r in room.occupied if r.end < room.end]
+    assert any(a < at < b for a, b in _on(room, "window_1") for at in left)
+
+
+def test_a_window_changes_nothing_but_the_air() -> None:
+    before, after = _live()["kitchen"], _live("mid_stay: {window: 0.3}")["kitchen"]
+    assert after.occupied == before.occupied
+    for was, now in zip(before.sensors, after.sensors, strict=True):
+        ours = was.entity_id.endswith(("window_1", "co2_1"))
+        assert ((was.runs, was.samples) != (now.runs, now.samples)) == ours
 
 
 def test_nobody_uses_anything_in_an_empty_room() -> None:
@@ -174,7 +201,10 @@ def test_everything_else_stays_as_it_was() -> None:
 @pytest.mark.parametrize(
     ("kitchen", "says"),
     [
-        ("mid_stay: {motion: 1}", "only appliance, button, door have a mid_stay rate"),
+        (
+            "mid_stay: {motion: 1}",
+            "only appliance, button, door, window have a mid_stay rate",
+        ),
         ("mid_stay: {button: 61}", "times an hour, from 0 to 60"),
         ("mid_stay: {button: -1}", "times an hour, from 0 to 60"),
         ("mid_stay: {appliance: 1}", "appliance_3 is oven"),

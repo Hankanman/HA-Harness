@@ -320,10 +320,14 @@ kitchen:
   leads_to: {door_1: hall, door_2: elsewhere}
 ```
 
-- **`mid_stay`** is for a `button`, a `door`, and an `appliance` that is a `kettle`,
+- **`mid_stay`** is for a `button`, a `door`, a `window`, and an `appliance` that is a `kettle`,
   `lamp` or `screen`. A button is pressed and a kettle boiled. A door, lamp or screen is
   changed from however it was, four times in ten until they leave, and otherwise for eight
   minutes or so. It is never within a minute of coming or going.
+  A `window` normally opens and shuts at random, whoever is there. With `mid_stay`
+  someone in the room opens it, typically for 45 minutes. Half the time they shut it
+  before they go if it is still open; otherwise it stays open until someone awake is
+  back. The room's CO2, temperature and humidity follow its window, so they change.
 - **`leads_to`** names the room on the other side of a door, which then opens only for
   people going straight between the two. `elsewhere` is the garden: that door is shut,
   except when someone in the room opens it, for well under a minute to several, at its
@@ -331,7 +335,7 @@ kitchen:
   comes or goes, and the entrance's first door is always the front door.
 
 People stay in the room throughout, so the truth doesn't change, and nor does any other
-sensor's history. The proportions are assumptions.
+sensor's history, but for the air by a window. The proportions are assumptions.
 
 ### Left on
 
