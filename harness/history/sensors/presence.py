@@ -157,7 +157,7 @@ def _mmwave_runs(
                 )
                 moment += timedelta(seconds=rng.expovariate(phantom_rate))
 
-    if spec.sees_still is not None or spec.covers:
+    if spec.sees_still is not None or spec.covers or spec.flicker is not None:
         # In place of what it saw of people, once that is drawn: the room's other
         # sensors use the same stream, so they stay as they were.
         detected[:seen] = still.seen(history, spec, seed, entity_id)

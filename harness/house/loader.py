@@ -81,6 +81,7 @@ from .channels import (
     STILL_CHANNELS,
     SWITCHED_OFF_CHANNELS,
     Fault,
+    Flicker,
 )
 from .rooms import FLOORS, AreaSpec, OccupancySpec, Profile, day_routine
 from .routine import ProfileError, parse_routine, parse_week
@@ -272,6 +273,7 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
             "noise",
             "drift",
             "sees_still",
+            "flickers",
             "covers",
             "used_by",
             "mid_stay",
@@ -432,6 +434,7 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
             read=_still,
             decimals=2,
         ),
+        flickers=_flickers(spec.get("flickers", {}), f"{where}.flickers", sensors),
         covers=_covers(spec.get("covers", {}), f"{where}.covers", sensors),
         used_by=_used_by(spec.get("used_by", {}), f"{where}.used_by", sensors),
         mid_stay=_mid_stay(
@@ -540,6 +543,43 @@ def _leads_to(
         if entrance and index == 1:
             raise ProfileError(f"{here}: the entrance's first door is the front door")
         found[f"{channel}:{index}"] = str(raw)
+    return found
+
+
+#: What ``flickers`` takes: the least and the most of each, and its unit.
+_FLICKER = {
+    "sees": (1, 3600, "seconds"),
+    "loses": (1, 3600, "seconds"),
+    "blind": (1, _LONGEST_STILL, "minutes"),
+    "every": (1, _LONGEST_STILL, "minutes"),
+}
+
+
+def _flickers(value: Any, where: str, sensors: Mapping[str, Any]) -> dict[str, Flicker]:
+    """How some of its mmWaves come and go, by ``channel:index``."""
+    found: dict[str, Flicker] = {}
+    for key, raw in _mapping(value, where).items():
+        here = f"{where}.{key}"
+        channel, index = _numbered(str(key), here, sensors)
+        if channel not in STILL_CHANNELS:
+            raise ProfileError(f"{here}: only an mmWave flickers")
+        raw = _mapping(raw, here)
+        _keys(raw, here, set(_FLICKER), {"sees", "loses"})
+        if ("blind" in raw) != ("every" in raw):
+            raise ProfileError(f"{here}: blind and every go together")
+        given: dict[str, float] = {}
+        for name, amount in raw.items():
+            low, high, unit = _FLICKER[name]
+            if (
+                isinstance(amount, bool)
+                or not isinstance(amount, (int, float))
+                or not low <= amount <= high
+            ):
+                raise ProfileError(
+                    f"{here}.{name}: {unit}, from {low} to {high} (got {amount!r})"
+                )
+            given[name] = float(amount)
+        found[f"{channel}:{index}"] = Flicker(**given)
     return found
 
 

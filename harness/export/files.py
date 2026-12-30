@@ -140,6 +140,11 @@ def _answers(profile: Profile) -> dict[str, Any]:
                 "noise": area.noise.get(f"{channel}:{index}"),
                 "drift": area.drift.get(f"{channel}:{index}"),
                 "sees_still": area.sees_still.get(f"{channel}:{index}"),
+                "flickers": (
+                    asdict(flicker)
+                    if (flicker := area.flickers.get(f"{channel}:{index}"))
+                    else None
+                ),
                 "covers": list(area.covers.get(f"{channel}:{index}", ())) or None,
                 "used_by": area.used_by.get(f"{channel}:{index}"),
                 "mid_stay": area.mid_stay.get(f"{channel}:{index}"),
