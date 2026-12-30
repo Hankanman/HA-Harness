@@ -10,6 +10,9 @@ decide when:
 - **the sensor**: how long it goes on seeing someone after they last stirred,
   which is its own (``sees_still``).
 
+One that covers part of a room (``covers``) sees whoever is in that part, and only
+now and then someone walking about.
+
 There are no published figures for either, so the numbers here are assumptions.
 """
 
@@ -19,6 +22,7 @@ from collections.abc import Iterator
 from datetime import datetime, timedelta
 import random
 
+from ...house.channels import BED, DESK, SEATS, ChannelSpec
 from ...spans import merge
 from ...timeline import IN_BED, Segment
 from ..model import AreaHistory
@@ -61,6 +65,18 @@ _SEEN_SPREAD = 1.0
 _GLIMPSE = timedelta(seconds=2)
 
 
+#: How often someone walking about, or just come in, is in the part of the room a
+#: sensor covers.
+_PASSING = 0.5
+
+
+def spot(stay: Segment, purpose: str) -> str | None:
+    """The part of the room someone is in, or ``None`` when they are all over it."""
+    if stay.asleep or stay.label == IN_BED:
+        return BED
+    return {SITTING: SEATS, AT_A_DESK: DESK}.get(stirs_per_hour(stay, purpose))
+
+
 def stirs_per_hour(stay: Segment, purpose: str) -> float:
     """How often someone stirs while doing this."""
     if stay.asleep:
@@ -82,8 +98,8 @@ def _stays(history: AreaHistory) -> Iterator[tuple[str, Segment]]:
 
 def stirrings(
     history: AreaHistory, seed: int | str
-) -> Iterator[tuple[datetime, datetime]]:
-    """Each time someone in the room stirs, and when they next do or leave.
+) -> Iterator[tuple[datetime, datetime, Segment]]:
+    """Each time someone in the room stirs, when they next do or leave, and the stay.
 
     It depends on the room and the seed only, not on which sensor asks.
     """
@@ -100,28 +116,41 @@ def stirrings(
         moment = stay.start
         while moment < stay.end:
             following = moment + timedelta(seconds=rng.expovariate(rate))
-            yield moment, min(following, stay.end)
+            yield moment, min(following, stay.end), stay
             moment = following
 
 
 def seen(
-    history: AreaHistory, minutes: float, seed: int | str, entity_id: str
+    history: AreaHistory, spec: ChannelSpec, seed: int | str, entity_id: str
 ) -> list[tuple[datetime, datetime]]:
     """When a sensor sees anyone in the room.
 
     Args:
         history: The room, with who was in it.
-        minutes: How long it typically goes on seeing someone who has stopped
-            moving. Half the time it is longer, now and then much longer.
+        spec: The sensor. ``sees_still`` is a typical time: half the time it is
+            longer, now and then much longer.
         seed: The run's seed.
         entity_id: The sensor, whose own luck it is.
     """
     rng = random.Random(f"seen:{seed}:{entity_id}:{history.start.isoformat()}")
+    passing = random.Random(f"passing:{seed}:{entity_id}:{history.start.isoformat()}")
     spans: list[tuple[datetime, datetime]] = []
-    for stir, following in stirrings(history, seed):
+    for stir, following, stay in stirrings(history, seed):
         # Drawn whatever the setting, so a better sensor sees all a worse one does.
         luck = rng.lognormvariate(0, _SEEN_SPREAD)
-        spans.append((stir, min(following, stir + _GLIMPSE + _minutes(minutes * luck))))
+        until = following
+        if spec.sees_still is not None:
+            until = min(following, stir + _GLIMPSE + _minutes(spec.sees_still * luck))
+        if spec.covers:
+            here = spot(stay, history.area.purpose)
+            if here is None and passing.random() >= _PASSING:
+                continue
+            if here is not None and here not in spec.covers:
+                # Somewhere else in the room: caught on the way there, or not.
+                if stir != stay.start or passing.random() >= _PASSING:
+                    continue
+                until = min(following, stir + _GLIMPSE)
+        spans.append((stir, until))
     return merge(spans)
 
 

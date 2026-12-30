@@ -74,6 +74,8 @@ from .channels import (
     FAULT_TIMER,
     FAULT_UNAVAILABLE_WHEN_OFF,
     HOLD_CHANNELS,
+    OWNED_CHANNELS,
+    SPOTS,
     STILL_CHANNELS,
     SWITCHED_OFF_CHANNELS,
     Fault,
@@ -268,6 +270,8 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
             "noise",
             "drift",
             "sees_still",
+            "covers",
+            "used_by",
             "shares",
             "metadata",
             "wifi_covers",
@@ -424,6 +428,8 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
             read=_still,
             decimals=2,
         ),
+        covers=_covers(spec.get("covers", {}), f"{where}.covers", sensors),
+        used_by=_used_by(spec.get("used_by", {}), f"{where}.used_by", sensors),
         shares=_names(
             spec.get("shares", []), f"{where}.shares", "sensors, like kitchen.motion_1"
         ),
@@ -508,6 +514,37 @@ def _metadata(
                 raw["device_class"], channel, f"{here}.device_class"
             )
         found[f"{channel}:{index}"] = given
+    return found
+
+
+def _covers(
+    value: Any, where: str, sensors: Mapping[str, Any]
+) -> dict[str, tuple[str, ...]]:
+    """The parts of the room some of its mmWaves see, by ``channel:index``."""
+    found: dict[str, tuple[str, ...]] = {}
+    for key, raw in _mapping(value, where).items():
+        here = f"{where}.{key}"
+        channel, index = _numbered(str(key), here, sensors)
+        if channel not in STILL_CHANNELS:
+            raise ProfileError(f"{here}: only an mmWave covers part of a room")
+        spots = _names(raw, here, "parts of the room")
+        if not spots or set(spots) - set(SPOTS):
+            raise ProfileError(f"{here}: a list of any of {', '.join(SPOTS)}")
+        found[f"{channel}:{index}"] = spots
+    return found
+
+
+def _used_by(value: Any, where: str, sensors: Mapping[str, Any]) -> dict[str, str]:
+    """Whose some of its seats and computers are, by ``channel:index``."""
+    found: dict[str, str] = {}
+    for key, raw in _mapping(value, where).items():
+        here = f"{where}.{key}"
+        channel, index = _numbered(str(key), here, sensors)
+        if channel not in OWNED_CHANNELS:
+            raise ProfileError(
+                f"{here}: only {', '.join(sorted(OWNED_CHANNELS))} can be someone's"
+            )
+        found[f"{channel}:{index}"] = str(raw)
     return found
 
 
@@ -779,6 +816,17 @@ def _check_neighbours(areas: Mapping[str, AreaSpec]) -> None:
                 )
 
 
+def _check_used_by(areas: Mapping[str, AreaSpec], people: Collection[str]) -> None:
+    """Whoever a seat or a computer belongs to is someone in the house."""
+    for area in areas.values():
+        for key, person in area.used_by.items():
+            if person not in people:
+                raise ProfileError(
+                    f"rooms.{area.slug}.used_by.{key.replace(':', '_')}: nobody has "
+                    f"the id {person!r} ({', '.join(people) or 'nobody lives there'})"
+                )
+
+
 def _check_shares(areas: Mapping[str, AreaSpec]) -> None:
     """Shared sensors are other rooms' sensors, each shared once."""
     for area in areas.values():
@@ -969,6 +1017,7 @@ def _profile(data: Mapping[str, Any], *, thorough: bool = True) -> Profile:
         # No one lives there: each room follows its own ``occupancy`` instead.
         if "people" in data or "visitors" in data or "pets" in data:
             raise ProfileError("people: someone has to live there")
+        _check_used_by(areas, ())
         for area in areas.values():
             if area.occupancy is None:
                 raise ProfileError(
@@ -987,6 +1036,7 @@ def _profile(data: Mapping[str, Any], *, thorough: bool = True) -> Profile:
     for slug in sorted({i for i in ids if ids.count(i) > 1}):
         raise ProfileError(f"the id {slug!r} is used more than once")
     _check_follows(residents, visitors, pets, ids)
+    _check_used_by(areas, [p.slug for p in (*residents, *visitors)])
     description = str(data["description"])
     return Profile(
         name=name,

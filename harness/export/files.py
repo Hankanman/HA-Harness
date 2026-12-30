@@ -140,6 +140,8 @@ def _answers(profile: Profile) -> dict[str, Any]:
                 "noise": area.noise.get(f"{channel}:{index}"),
                 "drift": area.drift.get(f"{channel}:{index}"),
                 "sees_still": area.sees_still.get(f"{channel}:{index}"),
+                "covers": list(area.covers.get(f"{channel}:{index}", ())) or None,
+                "used_by": area.used_by.get(f"{channel}:{index}"),
             }
             for area in profile.areas
             for channel, count in area.channels.items()

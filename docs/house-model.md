@@ -232,6 +232,32 @@ than a real one.
 As with hold times, setting it for one sensor leaves every other sensor's history as it
 was.
 
+### Sensors that see different things
+
+Two presence sensors in a room often disagree because they don't see the same thing. An
+mmWave can cover part of a room, and a seat or a computer can be one person's:
+
+```yaml
+bedroom:
+  sensors: {mmwave: 2, bed_pad: 2, desk: 1, chair: 1}
+  covers:
+    mmwave_1: [bed]
+    mmwave_2: [desk, seats]
+  used_by: {desk_1: sam, chair_1: sam}
+```
+
+- **`covers`** is a list of `bed` (asleep, or lying awake), `desk` (working) and `seats`
+  (anything else done sitting down). The sensor sees whoever is there, half the time
+  sees someone walking about the room, and otherwise may catch them for a moment as they
+  come in. What someone is doing says where they are; for time nothing more is said of,
+  the room's purpose does: at the desk in a `working` room, sitting in a `social`,
+  `sleeping` or `eating` one, about the room in any other.
+- **`used_by`** ties a `sofa`, `chair`, `toilet_seat` or `desk` to a resident or a
+  visitor, by id. Nobody else sets it off. `bed_pad` is already one person's.
+
+Both work with [`sees_still`](#losing-someone-who-sits-still), and leave every other
+sensor's history as it was.
+
 ### Noise and drift
 
 Two CO2 sensors side by side don't agree. Each reading is a little off (noise),

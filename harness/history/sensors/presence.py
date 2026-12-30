@@ -112,8 +112,8 @@ def _mmwave_runs(
     sleeper, ``sleeper_dropouts_per_hour``, which a long release delay
     hides.
 
-    One with ``sees_still`` set also loses people who are awake (``still``),
-    which takes the place of the dropouts on a sleeper.
+    One with ``sees_still`` set also loses people who are awake, and one with
+    ``covers`` doesn't see all of the room (``still``), which takes the place of the dropouts on a sleeper.
     """
     detected: list[tuple[datetime, datetime]] = []
     dropout_rate = spec.sleeper_dropouts_per_hour / 3600.0
@@ -157,10 +157,10 @@ def _mmwave_runs(
                 )
                 moment += timedelta(seconds=rng.expovariate(phantom_rate))
 
-    if spec.sees_still is not None:
+    if spec.sees_still is not None or spec.covers:
         # In place of what it saw of people, once that is drawn: the room's other
         # sensors use the same stream, so they stay as they were.
-        detected[:seen] = still.seen(history, spec.sees_still, seed, entity_id)
+        detected[:seen] = still.seen(history, spec, seed, entity_id)
 
     release = timedelta(seconds=spec.release_seconds)
     return _alternating(
