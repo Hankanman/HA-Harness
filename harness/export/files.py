@@ -136,9 +136,26 @@ def _answers(profile: Profile) -> dict[str, Any]:
                 "model": CHANNELS[channel].model,
                 "fault": area.fault(channel, index),
                 "hold_seconds": _hold(profile, area.slug, channel, index),
-                # As the profile sets them; null for the kind's own.
+                "retriggers": f"{channel}:{index}" in area.retriggers,
+                # As the profile sets them; null where it does not.
                 "noise": area.noise.get(f"{channel}:{index}"),
                 "drift": area.drift.get(f"{channel}:{index}"),
+                "sees_still": area.sees_still.get(f"{channel}:{index}"),
+                "flickers": (
+                    asdict(flicker)
+                    if (flicker := area.flickers.get(f"{channel}:{index}"))
+                    else None
+                ),
+                "covers": list(area.covers.get(f"{channel}:{index}", ())) or None,
+                "sees_into": list(area.sees_into.get(f"{channel}:{index}", ())) or None,
+                "used_by": area.used_by.get(f"{channel}:{index}"),
+                "left_on": (
+                    asdict(habit)
+                    if (habit := area.left_on.get(f"{channel}:{index}"))
+                    else None
+                ),
+                "mid_stay": area.mid_stay.get(f"{channel}:{index}"),
+                "leads_to": area.leads_to.get(f"{channel}:{index}"),
             }
             for area in profile.areas
             for channel, count in area.channels.items()

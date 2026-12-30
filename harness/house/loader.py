@@ -70,12 +70,22 @@ from .channels import (
     FAULT_LOSES_PRESENCE,
     FAULT_OFFLINE,
     FAULT_SILENT,
+    FAULT_STICKS_RARELY,
     FAULT_STUCK,
     FAULT_TIMER,
     FAULT_UNAVAILABLE_WHEN_OFF,
     HOLD_CHANNELS,
+    LEFT_ON_CHANNELS,
+    MID_STAY_APPLIANCES,
+    MID_STAY_CHANNELS,
+    OWNED_CHANNELS,
+    RETRIGGER_CHANNELS,
+    SPOTS,
+    STILL_CHANNELS,
     SWITCHED_OFF_CHANNELS,
     Fault,
+    Flicker,
+    LeftOn,
 )
 from .rooms import FLOORS, AreaSpec, OccupancySpec, Profile, day_routine
 from .routine import ProfileError, parse_routine, parse_week
@@ -99,6 +109,7 @@ _FAULTS = frozenset(
         FAULT_LOSES_PRESENCE,
         FAULT_OFFLINE,
         FAULT_SILENT,
+        FAULT_STICKS_RARELY,
         FAULT_STUCK,
         FAULT_TIMER,
         FAULT_UNAVAILABLE_WHEN_OFF,
@@ -107,6 +118,8 @@ _FAULTS = frozenset(
 #: What can go wrong with a sensor that reads numbers: the other faults
 #: change when something switches on and off.
 _NUMERIC_FAULTS = frozenset({FAULT_DROPOUTS, FAULT_OFFLINE, FAULT_SILENT})
+#: Minutes an mmWave can be said to see someone still for: a day.
+_LONGEST_STILL = 24 * 60
 #: Seconds a PIR or mmWave can be set to hold on for: a day.
 _LONGEST_HOLD = 86400
 #: Day plans the harness has built in, for the people who live there.
@@ -262,8 +275,17 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
             "devices",
             "faults",
             "hold",
+            "retriggers",
             "noise",
             "drift",
+            "sees_still",
+            "flickers",
+            "covers",
+            "sees_into",
+            "used_by",
+            "mid_stay",
+            "leads_to",
+            "left_on",
             "shares",
             "metadata",
             "wifi_covers",
@@ -390,6 +412,9 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
             read=_hold,
             decimals=1,
         ),
+        retriggers=_retriggers(
+            spec.get("retriggers", []), f"{where}.retriggers", sensors
+        ),
         noise=_by_sensor(
             spec.get("noise", {}),
             f"{where}.noise",
@@ -409,6 +434,34 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
             channels=AIR_CHANNELS,
             read=_error,
             decimals=2,
+        ),
+        sees_still=_by_sensor(
+            spec.get("sees_still", {}),
+            f"{where}.sees_still",
+            slug,
+            sensors,
+            setting="sees_still time",
+            channels=STILL_CHANNELS,
+            read=_still,
+            decimals=2,
+        ),
+        flickers=_flickers(spec.get("flickers", {}), f"{where}.flickers", sensors),
+        covers=_covers(spec.get("covers", {}), f"{where}.covers", sensors),
+        sees_into=_sees_into(spec.get("sees_into", {}), f"{where}.sees_into", sensors),
+        used_by=_used_by(
+            spec.get("used_by", {}), f"{where}.used_by", sensors, appliances
+        ),
+        left_on=_left_on(
+            spec.get("left_on", {}), f"{where}.left_on", sensors, appliances
+        ),
+        mid_stay=_mid_stay(
+            spec.get("mid_stay", {}), f"{where}.mid_stay", slug, sensors, appliances
+        ),
+        leads_to=_leads_to(
+            spec.get("leads_to", {}),
+            f"{where}.leads_to",
+            sensors,
+            entrance=bool(spec.get("entrance", False)),
         ),
         shares=_names(
             spec.get("shares", []), f"{where}.shares", "sensors, like kitchen.motion_1"
@@ -433,6 +486,133 @@ def _hold(value: Any, where: str) -> float:
             f"{where}: seconds, from 1 to {_LONGEST_HOLD} (got {value!r})"
         )
     return float(value)
+
+
+def _still(value: Any, where: str) -> float:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not 0 <= value <= _LONGEST_STILL
+    ):
+        raise ProfileError(
+            f"{where}: minutes, from 0 to {_LONGEST_STILL} (got {value!r})"
+        )
+    return float(value)
+
+
+#: The most times an hour someone uses something and stays.
+_MOST_USES = 60
+
+
+def _uses_an_hour(value: Any, where: str) -> float:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not 0 <= value <= _MOST_USES
+    ):
+        raise ProfileError(
+            f"{where}: times an hour, from 0 to {_MOST_USES} (got {value!r})"
+        )
+    return float(value)
+
+
+def _mid_stay(
+    value: Any,
+    where: str,
+    slug: str,
+    sensors: Mapping[str, Any],
+    appliances: list[str],
+) -> dict[str, float]:
+    """How often people use things and stay, by ``channel:index``."""
+    found = _by_sensor(
+        value,
+        where,
+        slug,
+        sensors,
+        setting="mid_stay rate",
+        channels=MID_STAY_CHANNELS,
+        read=_uses_an_hour,
+        decimals=2,
+    )
+    for key in found:
+        channel, _, index = key.partition(":")
+        if channel != "appliance":
+            continue
+        kind = dict(enumerate(appliances, start=1)).get(int(index))
+        if kind not in MID_STAY_APPLIANCES:
+            raise ProfileError(
+                f"{where}: appliance_{index} is {kind or 'not named in appliances'}; "
+                f"only a {', '.join(sorted(MID_STAY_APPLIANCES))} can have one"
+            )
+    return found
+
+
+def _leads_to(
+    value: Any, where: str, sensors: Mapping[str, Any], *, entrance: bool
+) -> dict[str, str]:
+    """Where some of its doors lead, by ``channel:index``."""
+    found: dict[str, str] = {}
+    for key, raw in _mapping(value, where).items():
+        here = f"{where}.{key}"
+        channel, index = _numbered(str(key), here, sensors)
+        if channel != "door":
+            raise ProfileError(f"{here}: only a door leads anywhere")
+        if entrance and index == 1:
+            raise ProfileError(f"{here}: the entrance's first door is the front door")
+        found[f"{channel}:{index}"] = str(raw)
+    return found
+
+
+#: What ``flickers`` takes: the least and the most of each, and its unit.
+_FLICKER = {
+    "sees": (1, 3600, "seconds"),
+    "loses": (1, 3600, "seconds"),
+    "blind": (1, _LONGEST_STILL, "minutes"),
+    "every": (1, _LONGEST_STILL, "minutes"),
+}
+
+
+def _flickers(value: Any, where: str, sensors: Mapping[str, Any]) -> dict[str, Flicker]:
+    """How some of its mmWaves come and go, by ``channel:index``."""
+    found: dict[str, Flicker] = {}
+    for key, raw in _mapping(value, where).items():
+        here = f"{where}.{key}"
+        channel, index = _numbered(str(key), here, sensors)
+        if channel not in STILL_CHANNELS:
+            raise ProfileError(f"{here}: only an mmWave flickers")
+        raw = _mapping(raw, here)
+        _keys(raw, here, set(_FLICKER), {"sees", "loses"})
+        if ("blind" in raw) != ("every" in raw):
+            raise ProfileError(f"{here}: blind and every go together")
+        given: dict[str, float] = {}
+        for name, amount in raw.items():
+            low, high, unit = _FLICKER[name]
+            if (
+                isinstance(amount, bool)
+                or not isinstance(amount, (int, float))
+                or not low <= amount <= high
+            ):
+                raise ProfileError(
+                    f"{here}.{name}: {unit}, from {low} to {high} (got {amount!r})"
+                )
+            given[name] = float(amount)
+        found[f"{channel}:{index}"] = Flicker(**given)
+    return found
+
+
+def _retriggers(value: Any, where: str, sensors: Mapping[str, Any]) -> frozenset[str]:
+    """Which of its PIRs hold on again: each by kind, or by kind and number."""
+    found: set[str] = set()
+    for name in _names(value, where, "sensors, like motion or motion_2"):
+        if name in sensors:
+            channel, indexes = name, range(1, sensors[name] + 1)
+        else:
+            channel, index = _numbered(name, f"{where}: {name}", sensors)
+            indexes = range(index, index + 1)
+        if channel not in RETRIGGER_CHANNELS:
+            raise ProfileError(f"{where}: {name}: only a PIR does")
+        found |= {f"{channel}:{index}" for index in indexes}
+    return frozenset(found)
 
 
 def _numbered(name: str, where: str, sensors: Mapping[str, Any]) -> tuple[str, int]:
@@ -482,6 +662,89 @@ def _metadata(
                 raw["device_class"], channel, f"{here}.device_class"
             )
         found[f"{channel}:{index}"] = given
+    return found
+
+
+def _covers(
+    value: Any, where: str, sensors: Mapping[str, Any]
+) -> dict[str, tuple[str, ...]]:
+    """The parts of the room some of its mmWaves see, by ``channel:index``."""
+    found: dict[str, tuple[str, ...]] = {}
+    for key, raw in _mapping(value, where).items():
+        here = f"{where}.{key}"
+        channel, index = _numbered(str(key), here, sensors)
+        if channel not in STILL_CHANNELS:
+            raise ProfileError(f"{here}: only an mmWave covers part of a room")
+        spots = _names(raw, here, "parts of the room")
+        if not spots or set(spots) - set(SPOTS):
+            raise ProfileError(f"{here}: a list of any of {', '.join(SPOTS)}")
+        found[f"{channel}:{index}"] = spots
+    return found
+
+
+def _sees_into(
+    value: Any, where: str, sensors: Mapping[str, Any]
+) -> dict[str, tuple[str, ...]]:
+    """The other rooms some of its PIRs and mmWaves see, by ``channel:index``."""
+    found: dict[str, tuple[str, ...]] = {}
+    for key, raw in _mapping(value, where).items():
+        here = f"{where}.{key}"
+        channel, index = _numbered(str(key), here, sensors)
+        if channel not in HOLD_CHANNELS:
+            raise ProfileError(f"{here}: only a PIR or an mmWave sees another room")
+        rooms = _names(raw, here)
+        if not rooms or len(set(rooms)) < len(rooms):
+            raise ProfileError(f"{here}: a list of other rooms, each once")
+        found[f"{channel}:{index}"] = rooms
+    return found
+
+
+def _is_screen(channel: str, index: int, appliances: list[str]) -> bool:
+    """Whether a sensor is a screen, or not an appliance at all."""
+    kind = dict(enumerate(appliances, start=1)).get(index)
+    return channel != "appliance" or kind == APPLIANCE_SCREEN
+
+
+def _left_on(
+    value: Any, where: str, sensors: Mapping[str, Any], appliances: list[str]
+) -> dict[str, LeftOn]:
+    """How often some of its computers, TVs and consoles are left on."""
+    found: dict[str, LeftOn] = {}
+    for key, raw in _mapping(value, where).items():
+        here = f"{where}.{key}"
+        channel, index = _numbered(str(key), here, sensors)
+        if channel not in LEFT_ON_CHANNELS or not _is_screen(
+            channel, index, appliances
+        ):
+            raise ProfileError(f"{here}: only a desk, a media or a screen is left on")
+        raw = _mapping(raw, here)
+        _keys(raw, here, {"chance", "hours"}, {"chance", "hours"})
+        for name, most in (("chance", 1), ("hours", 24)):
+            amount = raw[name]
+            if (
+                isinstance(amount, bool)
+                or not isinstance(amount, (int, float))
+                or not 0 <= amount <= most
+            ):
+                raise ProfileError(
+                    f"{here}.{name}: a number from 0 to {most} (got {amount!r})"
+                )
+        found[f"{channel}:{index}"] = LeftOn(float(raw["chance"]), float(raw["hours"]))
+    return found
+
+
+def _used_by(
+    value: Any, where: str, sensors: Mapping[str, Any], appliances: list[str]
+) -> dict[str, str]:
+    """Whose some of its seats and computers are, by ``channel:index``."""
+    found: dict[str, str] = {}
+    for key, raw in _mapping(value, where).items():
+        here = f"{where}.{key}"
+        channel, index = _numbered(str(key), here, sensors)
+        if channel not in OWNED_CHANNELS or not _is_screen(channel, index, appliances):
+            kinds = sorted((OWNED_CHANNELS - {"appliance"}) | {"screen"})
+            raise ProfileError(f"{here}: only {', '.join(kinds)} can be someone's")
+        found[f"{channel}:{index}"] = str(raw)
     return found
 
 
@@ -753,6 +1016,51 @@ def _check_neighbours(areas: Mapping[str, AreaSpec]) -> None:
                 )
 
 
+def _check_used_by(areas: Mapping[str, AreaSpec], people: Collection[str]) -> None:
+    """Whoever a seat or a computer belongs to is someone in the house."""
+    for area in areas.values():
+        for key, person in area.used_by.items():
+            if person not in people:
+                raise ProfileError(
+                    f"rooms.{area.slug}.used_by.{key.replace(':', '_')}: nobody has "
+                    f"the id {person!r} ({', '.join(people) or 'nobody lives there'})"
+                )
+
+
+def _check_leads_to(
+    areas: Mapping[str, AreaSpec], spaces: Collection[str], *, lived_in: bool
+) -> None:
+    """A door leads to another room of a house people live in, or out of it."""
+    for area in areas.values():
+        for key, other in area.leads_to.items():
+            where = f"rooms.{area.slug}.leads_to.{key.replace(':', '_')}"
+            if not lived_in:
+                raise ProfileError(f"{where}: it takes people to use a door")
+            if other == area.slug:
+                raise ProfileError(f"{where}: a door leads to another room")
+            if other != OUTSIDE and other not in spaces:
+                known = ", ".join([*spaces, OUTSIDE])
+                raise ProfileError(f"{where}: no room {other!r} ({known})")
+
+
+def _check_sees_into(
+    areas: Mapping[str, AreaSpec], spaces: Collection[str], *, lived_in: bool
+) -> None:
+    """A sensor sees into other rooms of a house people live in."""
+    for area in areas.values():
+        for key, others in area.sees_into.items():
+            where = f"rooms.{area.slug}.sees_into.{key.replace(':', '_')}"
+            if not lived_in:
+                raise ProfileError(f"{where}: it takes people to see")
+            for other in others:
+                if other == area.slug:
+                    raise ProfileError(f"{where}: it sees its own room already")
+                if other not in spaces:
+                    raise ProfileError(
+                        f"{where}: no room {other!r} ({', '.join(spaces)})"
+                    )
+
+
 def _check_shares(areas: Mapping[str, AreaSpec]) -> None:
     """Shared sensors are other rooms' sensors, each shared once."""
     for area in areas.values():
@@ -943,6 +1251,9 @@ def _profile(data: Mapping[str, Any], *, thorough: bool = True) -> Profile:
         # No one lives there: each room follows its own ``occupancy`` instead.
         if "people" in data or "visitors" in data or "pets" in data:
             raise ProfileError("people: someone has to live there")
+        _check_used_by(areas, ())
+        _check_leads_to(areas, spaces, lived_in=False)
+        _check_sees_into(areas, spaces, lived_in=False)
         for area in areas.values():
             if area.occupancy is None:
                 raise ProfileError(
@@ -961,6 +1272,9 @@ def _profile(data: Mapping[str, Any], *, thorough: bool = True) -> Profile:
     for slug in sorted({i for i in ids if ids.count(i) > 1}):
         raise ProfileError(f"the id {slug!r} is used more than once")
     _check_follows(residents, visitors, pets, ids)
+    _check_used_by(areas, [p.slug for p in (*residents, *visitors)])
+    _check_leads_to(areas, spaces, lived_in=True)
+    _check_sees_into(areas, spaces, lived_in=True)
     description = str(data["description"])
     return Profile(
         name=name,

@@ -15,6 +15,7 @@ from ..profiles import (
     FAULT_FLAPPING,
     FAULT_LOSES_PRESENCE,
     FAULT_SILENT,
+    FAULT_STICKS_RARELY,
     FAULT_STUCK,
     FAULT_TIMER,
     MODEL_APPLIANCE,
@@ -33,18 +34,35 @@ from ..profiles import (
     MODEL_WIFI,
     PULSE_CROSSING,
     PULSE_ENTRY,
+    AreaSpec,
     ChannelSpec,
     Profile,
     fitted_entities,
 )
 from ..spans import merge
-from ..timeline import Presence, Segment, area_presence, entries, exits, front_door
+from ..timeline import (
+    ELSEWHERE,
+    Presence,
+    Segment,
+    area_presence,
+    entries,
+    exits,
+    front_door,
+)
 from . import environment
 from .model import SAMPLE_INTERVAL, STEP, AreaHistory, Run, SensorHistory
 from .sensors.appliances import _appliance_runs, _media_runs, _switched_on
 from .sensors.faults import _flapping, _loses_presence, _timer_spans
-from .sensors.fixtures import _button_runs, _cover_runs, _door_runs, _lock_runs
+from .sensors.fixtures import (
+    _button_runs,
+    _cover_runs,
+    _door_runs,
+    _lock_runs,
+    door_between_runs,
+)
 from .sensors.furniture import _activities, _desk_runs, _pad_runs, _seat_runs
+from .sensors.left_on import for_one, left_on
+from .sensors.midstay import back_door_runs, used_mid_stay, window_runs
 from .sensors.numeric import _power_samples, _wifi_samples
 from .sensors.presence import _mmwave_runs, _pir_runs
 from .signals import (
@@ -160,10 +178,11 @@ def _draw_runs(
         return spec.p_active(*head_count(moment))
 
     lived_in = history.residents is not None
+    own = random.Random(f"usedby:{seed}:{entity_id}:{history.start.isoformat()}")
     if spec.model == MODEL_PIR:
-        sensor.runs = _pir_runs(spec, history, rng)
+        sensor.runs = _pir_runs(spec, history, rng, seed, entity_id)
     elif spec.model == MODEL_MMWAVE:
-        sensor.runs = _mmwave_runs(spec, history, rng)
+        sensor.runs = _mmwave_runs(spec, history, rng, seed, entity_id)
     elif spec.model == MODEL_DESK and lived_in:
         # Its own stream: adding a desk to a room leaves the room's other
         # sensors as they were.
@@ -182,11 +201,23 @@ def _draw_runs(
     elif spec.model == MODEL_BUTTON and lived_in:
         sensor.runs = _button_runs(spec, history, rng)
     elif spec.model == MODEL_DOOR and lived_in:
+        # Drawn even if it isn't used: the room's others draw from the same stream.
         sensor.runs = _door_runs(spec, history, rng, index)
+        if spec.leads_to is not None and spec.leads_to != ELSEWHERE:
+            sensor.runs = door_between_runs(history, spec.leads_to, seed, entity_id)
     elif spec.model == MODEL_APPLIANCE and lived_in:
         sensor.runs = _appliance_runs(spec, history, rng, index, seed)
+        if spec.used_by is not None:
+            # Again, for them: what was drawn above is the room's own stream.
+            sensor.runs = _appliance_runs(
+                spec, for_one(history, spec.used_by), own, index, seed
+            )
     elif spec.model == MODEL_MEDIA and lived_in:
         sensor.runs, sensor.states = _media_runs(history, rng)
+        if spec.used_by is not None:
+            sensor.runs, sensor.states = _media_runs(
+                for_one(history, spec.used_by), own
+            )
     else:
         sensor.runs = list(
             _walk(history.start, history.end, target, spec.mean_active_minutes, rng)
@@ -222,8 +253,9 @@ def _apply_fault(
     fault_rng: random.Random,
 ) -> None:
     """Break a sensor's history in the way its fault does."""
-    if fault == FAULT_STUCK:
-        stuck = _episodes(history, fault_rng, per_day=1 / 3, minutes=(120.0, 480.0))
+    if fault in (FAULT_STUCK, FAULT_STICKS_RARELY):
+        often = 1 / 3 if fault == FAULT_STUCK else 1 / 21
+        stuck = _episodes(history, fault_rng, per_day=often, minutes=(120.0, 480.0))
         active = [(r.start, r.end) for r in sensor.runs if r.active]
         sensor.runs = _alternating([*active, *stuck], history.start, history.end)
         sensor.states = []
@@ -290,6 +322,17 @@ def _generate_sensor(
 
     _draw_runs(sensor, spec, history, rng, head_count, index, seed)
     _add_pulses(sensor, spec, history, rng, index)
+    if spec.left_on is not None:
+        sensor.runs, sensor.states = left_on(
+            sensor.runs, sensor.states, spec, history, seed, entity_id
+        )
+    if spec.leads_to == ELSEWHERE:
+        sensor.runs = back_door_runs(spec, history, seed, entity_id)
+    elif spec.mid_stay is not None and spec.device_class == "window":
+        sensor.runs = window_runs(spec, history, seed, entity_id)
+    elif spec.mid_stay is not None:
+        kind = dict(enumerate(history.area.appliances, start=1)).get(index)
+        sensor.runs = used_mid_stay(sensor.runs, spec, history, kind, seed, entity_id)
     if fault is not None:
         _apply_fault(sensor, spec, fault, history, fault_rng)
 
@@ -364,14 +407,22 @@ def generate(
             time_zone=time_zone,
         )
         if people is not None:
-            history.presence = area_presence(people, area.slug)
-            history.occupied = _merge_presence(history.presence)
-            history.entries = entries(people, area.slug)
-            history.exits = exits(people, area.slug)
+            _live_in(history, people, pet)
             history.departures = departures
-            history.people = people
             history.residents = profile.household
-            history.pet = [s for s in pet if s.place == area.slug]
+            for slug in {s for seen in area.sees_into.values() for s in seen}:
+                other = next(
+                    (a for a in profile.areas if a.slug == slug),
+                    AreaSpec(slug=slug, name=slug, purpose="", channels={}),
+                )
+                history.beside[slug] = AreaHistory(
+                    area=other,
+                    area_name=other.name,
+                    start=window_start,
+                    end=window_end,
+                    time_zone=time_zone,
+                )
+                _live_in(history.beside[slug], people, pet)
         else:
             assert area.occupancy is not None  # Profile checks this.
             history.occupied = [
@@ -422,6 +473,19 @@ def generate(
             history.activities.update(_washing(history))
         histories[area.slug] = history
     return histories
+
+
+def _live_in(
+    history: AreaHistory, people: dict[str, list[Segment]], pet: list[Segment]
+) -> None:
+    """Fill in who was in a room, and when they came and went."""
+    slug = history.area.slug
+    history.presence = area_presence(people, slug)
+    history.occupied = _merge_presence(history.presence)
+    history.entries = entries(people, slug)
+    history.exits = exits(people, slug)
+    history.people = people
+    history.pet = [s for s in pet if s.place == slug]
 
 
 def _washing(history: AreaHistory) -> dict[str, list[tuple[datetime, datetime]]]:

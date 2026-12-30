@@ -133,8 +133,17 @@ letters, digits and `_`, starting with a letter (`living_room`, not
 | `appliances` | `[]` | What its `appliance` sensors are, in order: `dishwasher`, `dryer`, `hob`, `kettle`, `lamp`, `oven`, `screen`, `washer`. |
 | `damp` | `0` | Percentage points the room's humidity sits above a dry room's all day: a bathroom that stays humid. From -40 to 40; readings are held to the helper's 0-100 range. |
 | `devices` | each sensor its own device | Groups of sensors that are one device: `[[motion:1, mmwave:1]]` for a multisensor. |
+| `sees_still` | never loses anyone | How long its mmWaves go on seeing someone who sits still, in minutes: `{mmwave: 10}`. See [Losing someone who sits still](house-model.md#losing-someone-who-sits-still). |
+| `flickers` | steady | An mmWave that comes and goes while someone sits still: `{mmwave_1: {sees: 30, loses: 20}}`. See [Flickering](house-model.md#flickering). |
+| `covers` | the whole room | Which part of the room an mmWave sees: `{mmwave_2: [desk]}`. See [Sensors that see different things](house-model.md#sensors-that-see-different-things). |
+| `sees_into` | its own room only | Other rooms a PIR or mmWave also sees: `{motion_1: [dining_room]}`. See [Seeing into the next room](house-model.md#seeing-into-the-next-room). |
+| `used_by` | anyone | Whose a seat, computer, TV or `screen` is, by id: `{chair_1: sam}`. |
+| `mid_stay` | never | How often someone who stays in the room uses its buttons, doors, windows and appliances, in times an hour: `{button: 0.5}`. See [Using a room without leaving it](house-model.md#using-a-room-without-leaving-it). |
+| `leads_to` | the way in | Where a door leads: another room, or `elsewhere` for the garden: `{door_1: elsewhere}`. |
+| `left_on` | | How often a `desk`, a `media` or a `screen` is left on when whoever used it goes, and typically for how long: `{desk_1: {chance: 0.2, hours: 3}}`. See [Left on](house-model.md#left-on). |
 | `faults` | `[]` | Misbehaving sensors: `{sensor: motion, index: 2, kind: dropouts}`. See [Faults](house-model.md#faults). |
 | `hold` | each kind's own | How long its PIRs and mmWaves hold on, in seconds: `{motion: 90}`. See [Hold times](house-model.md#hold-times). |
+| `retriggers` | none | Which of its PIRs hold on again each time they see someone move: `[motion_1]`, or `[motion]` for all. See [Hold times](house-model.md#hold-times). |
 | `noise` | each kind's own | How far its `temperature`, `humidity` and `co2` readings scatter, in their unit: `{co2: 30}`. See [Noise and drift](house-model.md#noise-and-drift). |
 | `drift` | none | How far those readings wander from the truth, likewise: `{co2: 80}`. |
 | `shares` | `[]` | Other rooms' sensors that are this room's too: `[kitchen.motion_1]`. See [Shared sensors](house-model.md#shared-sensors). |
@@ -303,6 +312,38 @@ The same seed gives the same house. They differ in:
   nothing that detects people, and many have rooms with no sensor at all;
 - **how good they are**: hold times, noise, drift, faults, untidy names, and
   sometimes a Home Assistant that is off now and then.
+
+### Imperfect presence sensors
+
+By default a made-up house's mmWaves never lose anyone who is awake. With `--sensors
+mild` or `--sensors rough` they are more like real ones:
+
+```bash
+harness invent rough --count 20 --sensors rough
+```
+
+- each has its own [`sees_still`](house-model.md#losing-someone-who-sits-still): around
+  45 minutes for `mild`, and around 7 for `rough`, where they run from nearly perfect to
+  one in ten that only sees people stir;
+- some [cover part of the room](house-model.md#sensors-that-see-different-things), and
+  some have another mmWave, a bed pad, a sofa, chair or computer sensor beside them.
+
+`--sensors lifelike` has presence sensors like `rough`'s, but one in five
+[flickers](house-model.md#flickering) instead; half its PIRs [hold on
+again](house-model.md#hold-times) while someone is busy; some of either [see into the
+next room](house-model.md#seeing-into-the-next-room); and people [use the room while
+they stay in it](house-model.md#using-a-room-without-leaving-it): they press buttons,
+switch lamps, shut doors and open windows without leaving, and a kitchen's door sensor
+may be on the back door. Some computers, TVs and consoles are one person's or [left
+on](house-model.md#left-on), and one presence sensor in ten sticks on every few weeks.
+It is **still being added to**, so the same seed may give other sensors in the next
+release. `plain`, `mild` and `rough` stay as they are.
+
+It is the same house with the same people, who live the same days, so you can compare
+good sensors with bad ones. A room's other sensors stay as they are, but for the noise of
+its temperature, humidity and CO2 where a second mmWave is added. Keep a seed's homes
+of every level on the same side of a split: they are one home, though their `like` can
+differ.
 
 The proportions are believable guesses, not taken from any survey of homes. No
 real home was used.

@@ -151,6 +151,36 @@ class NumericModel:
 
 
 @dataclass(frozen=True, slots=True)
+class LeftOn:
+    """How often something is left on when whoever used it goes.
+
+    Attributes:
+        chance: The chance each time.
+        hours: How long it typically stays on.
+    """
+
+    chance: float
+    hours: float
+
+
+@dataclass(frozen=True, slots=True)
+class Flicker:
+    """How an mmWave comes and goes while someone sits still, in typical times.
+
+    Attributes:
+        sees: Seconds it is on for.
+        loses: Seconds it is off for.
+        blind: Minutes it sees nothing at all for now and then; 0 for never.
+        every: Minutes from the end of one of those to the next.
+    """
+
+    sees: float
+    loses: float
+    blind: float = 0.0
+    every: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
 class ChannelSpec:
     """One class of mock sensor: how it is exposed, and how it behaves.
 
@@ -187,11 +217,24 @@ class ChannelSpec:
         trigger_rate: PIR triggers per minute per person moving.
         hold_seconds: How long one PIR detection holds it on.
         blind_seconds: How long a PIR is blind after a detection.
+        retriggers: Whether a PIR holds on again each time it sees someone move,
+            and isn't blind after.
         release_seconds: How long an mmWave sensor stays on after the
             room empties (its "unoccupied delay").
         phantoms_per_hour: Brief false mmWave detections in an empty room.
         sleeper_dropouts_per_hour: mmWave losing a sleeper for a minute or
             few.
+        sees_still: How long an mmWave typically goes on seeing someone who has
+            stopped moving, in minutes; ``None`` for one that never loses them.
+        flicker: How it comes and goes while someone sits still, if it does.
+        covers: The parts of the room an mmWave sees (``SPOTS``); empty for all.
+        sees_into: The other rooms a PIR or mmWave sees as well as its own.
+        used_by: Whose seat or computer it is, by id; ``None`` for anyone's.
+        mid_stay: How many times an hour someone awake in the room uses it and
+            stays there; ``None`` for never.
+        left_on: How often a computer, TV or console is left on, if it is.
+        leads_to: For a door, the room on the other side, or ``elsewhere`` for
+            the garden; ``None`` where it is the room's only way in.
         extra_states: Other idle states the helper offers (a blind is
             ``closed`` or ``open``).
         activity: The household activity (a segment label such as ``"work"``)
@@ -227,6 +270,7 @@ class ChannelSpec:
     trigger_rate: float = 1.5
     hold_seconds: float = 45.0
     blind_seconds: float = 15.0
+    retriggers: bool = False
     release_seconds: float = 30.0
     phantoms_per_hour: float = 0.0
     sleeper_dropouts_per_hour: float = 0.0
@@ -237,6 +281,14 @@ class ChannelSpec:
     min_stay_minutes: float = 0.0
     noise: float | None = None
     drift: Drift | None = None
+    sees_still: float | None = None
+    flicker: Flicker | None = None
+    covers: tuple[str, ...] = ()
+    sees_into: tuple[str, ...] = ()
+    used_by: str | None = None
+    mid_stay: float | None = None
+    leads_to: str | None = None
+    left_on: LeftOn | None = None
 
     @property
     def is_numeric(self) -> bool:
@@ -571,6 +623,45 @@ HOLD_CHANNELS = frozenset(
     kind for kind, spec in CHANNELS.items() if spec.model in (MODEL_PIR, MODEL_MMWAVE)
 )
 
+#: The kinds that can hold on again while they are on.
+RETRIGGER_CHANNELS = frozenset(
+    kind for kind, spec in CHANNELS.items() if spec.model == MODEL_PIR
+)
+
+#: The kinds a house can say lose someone who sits still.
+STILL_CHANNELS = frozenset(
+    kind for kind, spec in CHANNELS.items() if spec.model == MODEL_MMWAVE
+)
+
+#: The parts of a room an mmWave can cover.
+BED, DESK, SEATS = "bed", "desk", "seats"
+SPOTS = (BED, DESK, SEATS)
+
+#: The kinds that can be one person's: of the appliances, a screen.
+OWNED_CHANNELS = frozenset(
+    kind
+    for kind, spec in CHANNELS.items()
+    if spec.model in (MODEL_APPLIANCE, MODEL_DESK, MODEL_MEDIA, MODEL_SEAT)
+)
+
+#: The kinds that can be left on: of the appliances, a screen.
+LEFT_ON_CHANNELS = frozenset(
+    kind
+    for kind, spec in CHANNELS.items()
+    if spec.model in (MODEL_APPLIANCE, MODEL_DESK, MODEL_MEDIA)
+)
+
+#: The kinds someone can use while they stay in the room, and the appliances.
+MID_STAY_CHANNELS = frozenset(
+    kind
+    for kind, spec in CHANNELS.items()
+    if spec.model in (MODEL_APPLIANCE, MODEL_BUTTON, MODEL_DOOR) or kind == "window"
+)
+MID_STAY_APPLIANCES = frozenset({APPLIANCE_KETTLE, APPLIANCE_LAMP, APPLIANCE_SCREEN})
+#: How often someone in the room opens a door to the garden, in times an hour,
+#: unless the house says.
+ELSEWHERE_DOOR_RATE = 0.3
+
 #: The kinds whose noise and drift a house can set.
 AIR_CHANNELS = frozenset(
     kind
@@ -589,6 +680,8 @@ FAULT_OFFLINE = "offline"
 FAULT_DROPOUTS = "dropouts"
 #: Sticks on for hours every few days, then recovers.
 FAULT_STUCK = "stuck"
+#: The same, but only every few weeks: a good sensor, most of the time.
+FAULT_STICKS_RARELY = "sticks_rarely"
 #: Flaps on and off every few seconds for a few minutes, a couple of times
 #: a day (interference, a failing contact).
 FAULT_FLAPPING = "flapping"

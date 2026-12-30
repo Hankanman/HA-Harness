@@ -21,7 +21,8 @@ from .. import backfill, cli
 from ..house.bundled import BUNDLED
 from ..house.loader import load_text
 from ..profiles import DEFAULT_PROFILE, PROFILES, ProfileError
-from ..varied import GENERATOR as HOUSES, invent
+from ..varied import GENERATOR as HOUSES, PLAIN, invent
+from ..varied.command import add_sensors_argument
 from .files import FORMAT, GENERATOR, Home, write_home
 
 #: Written last, so a folder without it is an export that didn't finish.
@@ -69,6 +70,7 @@ def add_command(subparsers: Any) -> None:
         help="and N made-up houses, each its own (see harness invent), one per seed "
         "counting up from --seed",
     )
+    add_sensors_argument(parser)
     parser.add_argument(
         "--seeds",
         type=_count,
@@ -135,6 +137,7 @@ def homes(
     *,
     seeds: Sequence[int],
     varied: Sequence[int] = (),
+    sensors: str = PLAIN,
     until: datetime,
     days: int,
     time_zone: str,
@@ -150,7 +153,7 @@ def homes(
         raise ExportError(f"two of the houses are called {', '.join(twice)}")
     wanted = [(f"{name}-{seed}", text, seed) for name, text in named for seed in seeds]
     # Its seed is in its name already.
-    wanted += [(f"varied-{seed}", invent(seed), seed) for seed in varied]
+    wanted += [(f"varied-{seed}", invent(seed, sensors), seed) for seed in varied]
     return [
         Home(
             name=name,
@@ -165,7 +168,12 @@ def homes(
 
 
 def export(
-    folder: Path, wanted: Sequence[Home], *, workers: int, command: str
+    folder: Path,
+    wanted: Sequence[Home],
+    *,
+    workers: int,
+    command: str,
+    sensors: str = PLAIN,
 ) -> list[dict[str, Any]]:
     """Write a dataset.
 
@@ -174,6 +182,7 @@ def export(
         wanted: The homes.
         workers: How many processes to use.
         command: What was run, for the manifest.
+        sensors: How good the made-up houses' sensors are, likewise.
 
     Returns:
         What the manifest says of each home, in the order asked for.
@@ -215,6 +224,7 @@ def export(
                 "harness": version("ha-harness"),
                 "generator": GENERATOR,
                 "houses": HOUSES,
+                "sensors": sensors,
                 "command": command,
                 "homes": entries,
             },
@@ -233,11 +243,15 @@ def cmd_export(args: argparse.Namespace) -> int:
     )
     folder = Path(args.folder)
     profiles = args.profiles or ([] if args.varied else [DEFAULT_PROFILE])
+    if args.sensors != PLAIN and not args.varied:
+        print("error: --sensors is for made-up houses: add --varied", file=sys.stderr)
+        return 1
     try:
         wanted = homes(
             [profile_text(name) for name in profiles],
             seeds=range(args.seed, args.seed + args.seeds),
             varied=range(args.seed, args.seed + args.varied),
+            sensors=args.sensors,
             until=until.astimezone(UTC),
             days=args.days,
             time_zone=args.time_zone,
@@ -248,12 +262,19 @@ def cmd_export(args: argparse.Namespace) -> int:
                 *("harness", "export", args.folder),
                 *(word for name in profiles for word in ("--profile", name)),
                 *(("--varied", str(args.varied)) if args.varied else ()),
+                *(("--sensors", args.sensors) if args.sensors != PLAIN else ()),
                 *("--seed", str(args.seed), "--seeds", str(args.seeds)),
                 *("--days", str(args.days), "--until", until.isoformat()),
                 *("--time-zone", args.time_zone),
             ]
         )
-        entries = export(folder, wanted, workers=args.workers, command=command)
+        entries = export(
+            folder,
+            wanted,
+            workers=args.workers,
+            command=command,
+            sensors=args.sensors,
+        )
     except (ExportError, ProfileError) as err:
         print(f"error: {err}", file=sys.stderr)
         return 1

@@ -622,32 +622,32 @@
             {
                 "code": "reportPrivateUsage",
                 "range": {
-                    "startColumn": 30,
-                    "endColumn": 42,
+                    "startColumn": 4,
+                    "endColumn": 16,
                     "lineCount": 1
                 }
             },
             {
                 "code": "reportPrivateUsage",
                 "range": {
-                    "startColumn": 44,
-                    "endColumn": 55,
+                    "startColumn": 4,
+                    "endColumn": 15,
                     "lineCount": 1
                 }
             },
             {
                 "code": "reportPrivateUsage",
                 "range": {
-                    "startColumn": 57,
-                    "endColumn": 67,
+                    "startColumn": 4,
+                    "endColumn": 14,
                     "lineCount": 1
                 }
             },
             {
                 "code": "reportPrivateUsage",
                 "range": {
-                    "startColumn": 69,
-                    "endColumn": 79,
+                    "startColumn": 4,
+                    "endColumn": 14,
                     "lineCount": 1
                 }
             },
@@ -1190,6 +1190,26 @@
                 }
             }
         ],
+        "./harness/history/sensors/left_on.py": [
+            {
+                "code": "reportPrivateUsage",
+                "range": {
+                    "startColumn": 24,
+                    "endColumn": 36,
+                    "lineCount": 1
+                }
+            }
+        ],
+        "./harness/history/sensors/midstay.py": [
+            {
+                "code": "reportPrivateUsage",
+                "range": {
+                    "startColumn": 22,
+                    "endColumn": 34,
+                    "lineCount": 1
+                }
+            }
+        ],
         "./harness/history/sensors/numeric.py": [
             {
                 "code": "reportPrivateUsage",
@@ -1270,14 +1290,6 @@
                 "range": {
                     "startColumn": 4,
                     "endColumn": 13,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportUnusedFunction",
-                "range": {
-                    "startColumn": 4,
-                    "endColumn": 16,
                     "lineCount": 1
                 }
             }

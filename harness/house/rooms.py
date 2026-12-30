@@ -9,7 +9,7 @@ from typing import Any
 
 from ..downtime import Downtime
 from ..household import Household
-from .channels import CHANNELS, ChannelSpec, Drift, Fault, with_hold
+from .channels import CHANNELS, ChannelSpec, Drift, Fault, Flicker, LeftOn, with_hold
 from .routine import ProfileError
 
 #: Floors an area can be on: id -> (name, level).
@@ -114,9 +114,21 @@ class AreaSpec:
             ``channel:index``, where that isn't the usual.
         holds: How long its PIRs and mmWaves hold on, in seconds, by
             ``"channel:index"``. One that isn't here has its kind's own.
+        retriggers: Which of its PIRs, by ``"channel:index"``, hold on again each
+            time they see someone move.
         noise: How noisy its air sensors are, in their unit, by
             ``"channel:index"``. One that isn't here has its kind's own.
         drift: How far their readings wander from the truth, likewise.
+        sees_still: How long its mmWaves go on seeing someone who has stopped
+            moving, in minutes, likewise.
+        flickers: How they come and go while someone sits still, likewise.
+        covers: The parts of the room they see, likewise.
+        sees_into: The other rooms its PIRs and mmWaves see, likewise.
+        used_by: Whose its seats and computers are, likewise.
+        mid_stay: How many times an hour someone who stays in the room uses its
+            buttons, doors and appliances, likewise.
+        leads_to: Where its doors lead, likewise: a room, or ``elsewhere``.
+        left_on: How often its computers, TVs and consoles are left on, likewise.
         left_out: Its sensors, by ``"channel:index"``, that integrations aren't
             told of (``leave_out``). They are there and work all the same.
         shares: Other rooms' sensors that are listed in this one too, as
@@ -150,8 +162,21 @@ class AreaSpec:
     damp: float = 0.0
     shares: tuple[str, ...] = ()
     holds: Mapping[str, float] = field(default_factory=dict[str, float])
+    retriggers: frozenset[str] = frozenset()
     noise: Mapping[str, float] = field(default_factory=dict[str, float])
     drift: Mapping[str, float] = field(default_factory=dict[str, float])
+    sees_still: Mapping[str, float] = field(default_factory=dict[str, float])
+    flickers: Mapping[str, Flicker] = field(default_factory=dict[str, Flicker])
+    covers: Mapping[str, tuple[str, ...]] = field(
+        default_factory=dict[str, tuple[str, ...]]
+    )
+    sees_into: Mapping[str, tuple[str, ...]] = field(
+        default_factory=dict[str, tuple[str, ...]]
+    )
+    used_by: Mapping[str, str] = field(default_factory=dict[str, str])
+    mid_stay: Mapping[str, float] = field(default_factory=dict[str, float])
+    leads_to: Mapping[str, str] = field(default_factory=dict[str, str])
+    left_on: Mapping[str, LeftOn] = field(default_factory=dict[str, LeftOn])
     left_out: frozenset[str] = frozenset()
     metadata: Mapping[str, Mapping[str, str | None]] = field(
         default_factory=dict[str, Mapping[str, str | None]]
@@ -178,6 +203,8 @@ class AreaSpec:
         spec, key = CHANNELS[channel], f"{channel}:{index}"
         if (seconds := self.holds.get(key)) is not None:
             spec = with_hold(spec, seconds)
+        if key in self.retriggers:
+            spec = replace(spec, retriggers=True)
         if (noise := self.noise.get(key)) is not None:
             spec = replace(spec, noise=noise)
         if amount := self.drift.get(key):
@@ -186,6 +213,24 @@ class AreaSpec:
             draw = random.Random(f"drift:{self.slug}:{key}:{amount}")
             drift = Drift(amount, days=draw.uniform(10, 60), phase=draw.random())
             spec = replace(spec, drift=drift)
+        if (minutes := self.sees_still.get(key)) is not None:
+            spec = replace(spec, sees_still=minutes)
+        if (flicker := self.flickers.get(key)) is not None:
+            spec = replace(spec, flicker=flicker)
+        if key in self.sees_into:
+            spec = replace(spec, sees_into=self.sees_into[key])
+        if key in self.covers or key in self.used_by:
+            spec = replace(
+                spec, covers=self.covers.get(key, ()), used_by=self.used_by.get(key)
+            )
+        if key in self.left_on:
+            spec = replace(spec, left_on=self.left_on[key])
+        if key in self.mid_stay or key in self.leads_to:
+            spec = replace(
+                spec,
+                mid_stay=self.mid_stay.get(key),
+                leads_to=self.leads_to.get(key),
+            )
         return spec
 
     def fault(self, channel: str, index: int) -> str | None:

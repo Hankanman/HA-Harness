@@ -17,6 +17,10 @@ For houses that differ too, ask for [made-up ones](houses.md#made-up-houses):
 harness export dataset --varied 2000 --days 60
 ```
 
+Add `--sensors rough` for [presence sensors that lose
+people](houses.md#imperfect-presence-sensors), as real ones do. The manifest says which was
+used.
+
 Home `varied-1240` is the house `harness invent` makes from seed 1240, lived under
 the same seed.
 
@@ -46,7 +50,7 @@ is given.
 | `home.json` | The `rooms` (purpose, floor, neighbours), the residents (`people`), and every entity (`sensors`): its room, any others it is listed in, its `kind`, device, device class and unit. |
 | `events.csv.gz` | `t,sensor,state` |
 | `answers/profile.yaml` | The house, as a [profile file](houses.md). |
-| `answers/answers.json` | Everyone, visitors and pets included; each room's volume and damp; each sensor's channel, fault, hold time, noise and drift. |
+| `answers/answers.json` | Everyone, visitors and pets included; each room's volume and damp; each sensor's channel, fault, hold time, noise, drift, how long it sees someone still, which part of the room it covers and whose it is. |
 | `answers/people.csv.gz` | `start,end,person,kind,place,asleep,activity`, as in [the truth file](scoring.md#the-truth-file). A pet is never occupancy. |
 | `answers/rooms.csv.gz` | `start,end,room,awake,asleep`: how many people were in each room, while anyone was. |
 | `answers/outages.csv` | `start,end`: when Home Assistant was off. |

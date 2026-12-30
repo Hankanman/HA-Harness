@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from dataclasses import replace
 from datetime import datetime, timedelta
 import random
 
@@ -9,6 +11,7 @@ from ...profiles import ChannelSpec
 from ..model import AreaHistory, Run
 from ..sensors.furniture import _in_bed_counter
 from ..signals import _alternating, _presence_at, _walk
+from . import still
 
 #: How often a PIR catches the cat walking into its room, how often it
 #: triggers while the cat prowls, and how often an mmWave sees it at all.
@@ -19,7 +22,13 @@ PET_TRIGGERS_PER_SECOND = 0.5 / 60.0
 PET_MMWAVE_CHANCE = 0.3
 
 
-def _pir_runs(spec: ChannelSpec, history: AreaHistory, rng: random.Random) -> list[Run]:
+def _pir_runs(
+    spec: ChannelSpec,
+    history: AreaHistory,
+    rng: random.Random,
+    seed: int | str,
+    entity_id: str,
+) -> list[Run]:
     """A PIR: fixed-length detections while someone moves, blind between.
 
     People in a room alternate between moving about and sitting still
@@ -32,8 +41,50 @@ def _pir_runs(spec: ChannelSpec, history: AreaHistory, rng: random.Random) -> li
     tells a PIR from a presence sensor, and it goes quiet while someone
     sits still: the gap the motion timeout bridges.
 
+    One that ``retriggers`` holds on again at each trigger instead, and so for
+    minutes while someone is busy.
+
     With a household, it also fires as someone walks in.
+
+    One that ``sees_into`` other rooms is triggered by who is in them too.
     """
+    triggers = _pir_triggers(spec, history, rng)
+    for other, own in _others(spec, history, seed, entity_id):
+        triggers += _pir_triggers(replace(spec, p_active_empty=0.0), other, own)
+    triggers.sort()
+
+    hold = timedelta(seconds=spec.hold_seconds)
+    if spec.retriggers:
+        spans = [(moment, moment + hold) for moment in triggers]
+        return _alternating(spans, history.start, history.end)
+    blind = timedelta(seconds=spec.blind_seconds)
+    detections: list[tuple[datetime, datetime]] = []
+    ready = history.start
+    for moment in triggers:
+        if moment < ready:
+            continue
+        detections.append((moment, moment + hold))
+        ready = moment + hold + blind
+    return _alternating(detections, history.start, history.end)
+
+
+def _others(
+    spec: ChannelSpec, history: AreaHistory, seed: int | str, entity_id: str
+) -> Iterator[tuple[AreaHistory, random.Random]]:
+    """The other rooms a sensor sees into, each with a stream of its own."""
+    for slug in spec.sees_into:
+        yield (
+            history.beside[slug],
+            random.Random(
+                f"into:{seed}:{entity_id}:{slug}:{history.start.isoformat()}"
+            ),
+        )
+
+
+def _pir_triggers(
+    spec: ChannelSpec, history: AreaHistory, rng: random.Random
+) -> list[datetime]:
+    """Each time a PIR sees something move in a room, in no order."""
     head_count = _presence_at(history.presence)
     # Someone lying in bed awake on a tablet barely moves: to a PIR they are as
     # still as a sleeper. (None unless a household has people do this.)
@@ -80,22 +131,15 @@ def _pir_runs(spec: ChannelSpec, history: AreaHistory, rng: random.Random) -> li
         while moment < stay.end:
             triggers.append(moment)
             moment += timedelta(seconds=rng.expovariate(PET_TRIGGERS_PER_SECOND))
-    triggers.sort()
-
-    hold = timedelta(seconds=spec.hold_seconds)
-    blind = timedelta(seconds=spec.blind_seconds)
-    detections: list[tuple[datetime, datetime]] = []
-    ready = history.start
-    for moment in triggers:
-        if moment < ready:
-            continue
-        detections.append((moment, moment + hold))
-        ready = moment + hold + blind
-    return _alternating(detections, history.start, history.end)
+    return triggers
 
 
 def _mmwave_runs(
-    spec: ChannelSpec, history: AreaHistory, rng: random.Random
+    spec: ChannelSpec,
+    history: AreaHistory,
+    rng: random.Random,
+    seed: int | str,
+    entity_id: str,
 ) -> list[Run]:
     """An mmWave presence sensor: on while anyone is there, asleep or not.
 
@@ -106,6 +150,11 @@ def _mmwave_runs(
     curtain, a radiator), ``phantoms_per_hour``, and dropouts on a very still
     sleeper, ``sleeper_dropouts_per_hour``, which a long release delay
     hides.
+
+    One that ``sees_into`` other rooms is on for anyone in them as well.
+
+    One with ``sees_still`` set also loses people who are awake, and one with
+    ``covers`` doesn't see all of the room (``still``), which takes the place of the dropouts on a sleeper.
     """
     detected: list[tuple[datetime, datetime]] = []
     dropout_rate = spec.sleeper_dropouts_per_hour / 3600.0
@@ -121,6 +170,8 @@ def _mmwave_runs(
             drop = moment + timedelta(seconds=rng.expovariate(dropout_rate))
         if moment < stretch.end:
             detected.append((moment, stretch.end))
+
+    seen = len(detected)
 
     # A cat is a small target: some stays it's seen, most it isn't.
     detected += [
@@ -147,7 +198,15 @@ def _mmwave_runs(
                 )
                 moment += timedelta(seconds=rng.expovariate(phantom_rate))
 
+    if spec.sees_still is not None or spec.covers or spec.flicker is not None:
+        # In place of what it saw of people, once that is drawn: the room's other
+        # sensors use the same stream, so they stay as they were.
+        detected[:seen] = still.seen(history, spec, seed, entity_id)
+
     release = timedelta(seconds=spec.release_seconds)
-    return _alternating(
-        [(a, b + release) for a, b in detected], history.start, history.end
-    )
+    held = [(a, b + release) for a, b in detected]
+    there = replace(spec, sees_into=(), covers=(), phantoms_per_hour=0.0)
+    for other, own in _others(spec, history, seed, entity_id):
+        runs = _mmwave_runs(there, other, own, seed, entity_id)
+        held += [(run.start, run.end) for run in runs if run.active]
+    return _alternating(held, history.start, history.end)

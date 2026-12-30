@@ -285,7 +285,7 @@ look into.
 
 ```bash
 harness export FOLDER [--profile NAME_OR_FILE ...] [--seeds N] [--varied N]
-               [--seed N] [--days N] [--until TIME] [--time-zone ZONE] [--workers N]
+               [--sensors LEVEL] [--seed N] [--days N] [--until TIME] [--time-zone ZONE] [--workers N]
 ```
 
 Write many homes' sensor events, and the true answers, to a new folder, without
@@ -295,6 +295,7 @@ running Home Assistant. See [Exporting homes](export.md).
 | --- | --- | --- |
 | `--profile NAME_OR_FILE` | `family`, unless `--varied` is given | The house, as for `new`. Repeat for more. |
 | `--varied N` | none | And this many [made-up houses](houses.md#made-up-houses), each its own, one per seed. |
+| `--sensors LEVEL` | `plain` | How good a made-up house's presence sensors are: `plain`, `mild`, `rough` or `lifelike`. See [Imperfect presence sensors](houses.md#imperfect-presence-sensors). |
 | `--seeds N` | `1` | How many homes of each house, one per seed, counting up from `--seed`. |
 | `--seed N` | `1234` | The first seed. |
 | `--days N` | `30` | How many days each lives. |
@@ -305,7 +306,7 @@ running Home Assistant. See [Exporting homes](export.md).
 ## `invent`
 
 ```bash
-harness invent FOLDER [--seed N] [--count N]
+harness invent FOLDER [--seed N] [--count N] [--sensors LEVEL]
 ```
 
 Make up believable houses and write each to `FOLDER` as a profile file,
@@ -315,6 +316,7 @@ Make up believable houses and write each to `FOLDER` as a profile file,
 | --- | --- | --- |
 | `--seed N` | `1234` | The first house. |
 | `--count N` | `1` | How many, one per seed, counting up from `--seed`. |
+| `--sensors LEVEL` | `plain` | How good a made-up house's presence sensors are: `plain`, `mild`, `rough` or `lifelike`. See [Imperfect presence sensors](houses.md#imperfect-presence-sensors). |
 
 A file that is already there is never written over.
 

@@ -198,6 +198,164 @@ A range is drawn from the sensor's own name, so a sensor has the same hold in
 every run and under every seed. Changing one sensor's hold leaves every other
 sensor's history as it was.
 
+After a detection a PIR is blind for 15 seconds, so it is never on for longer than its
+hold time. Many real ones start the time again whenever they see someone move, and so
+stay on for minutes in a busy room. `retriggers: [motion_1]` makes one do that
+(`[motion]` for all of the room's). It sees the same movements either way.
+
+### Losing someone who sits still
+
+By default an mmWave sees anyone awake for as long as they are in the room. Many real
+ones don't: they lose someone who keeps still, and find them again when they stir. A
+room can say how long, in minutes, each goes on seeing someone who has stopped moving:
+
+```yaml
+study:
+  sensors: {mmwave: 2, desk: 1}
+  sees_still:
+    mmwave_1: 45                    # hardly ever loses anyone
+    mmwave_2: {from: 0.5, to: 10}   # its own, somewhere in between
+```
+
+At `0` it only sees someone stir, so it comes on in brief bursts. The time is a typical
+one: half the time the sensor does better, and now and then much better.
+
+How often someone stirs goes by what they are doing: about 60 times an hour when up and
+about, 15 sitting down (at a meal, watching TV), 10 at a desk, 6 lying in bed awake and
+3 asleep, and some stays are much stiller than others. That is the same for every
+mmWave in the room, so two of them tend to lose someone in the same quiet spell. A gap
+lasts until the person next stirs, from seconds to an hour or so. One shorter
+than the sensor's [hold time](#hold-times) doesn't show.
+
+**These numbers are assumptions.** We know of no published figures for how often such
+sensors lose people. Try a wide range rather than trust one value.
+
+A PIR's quiet spells are drawn separately, so it may see someone move in the same
+minute as the mmWave beside it loses them. That makes a room with both a little easier
+than a real one.
+
+As with hold times, setting it for one sensor leaves every other sensor's history as it
+was.
+
+### Flickering
+
+`sees_still` loses someone for one quiet spell at a time. Some sensors come and go
+instead, again and again, with someone sitting there throughout:
+
+```yaml
+study:
+  sensors: {mmwave: 2}
+  hold: {mmwave: 5}
+  flickers:
+    mmwave_1: {sees: 30, loses: 20}                        # seconds
+    mmwave_2: {sees: 30, loses: 20, blind: 35, every: 10}  # blind and every: minutes
+```
+
+- **`sees`** and **`loses`** are how long it is typically on and off for. It is never on
+  for less than its [hold time](#hold-times), so give it a short one.
+- **`blind`**, with **`every`**, has it see nothing at all for much longer now and then:
+  typically for 35 minutes here, ten minutes or so after the last time.
+
+It only does so while they sit, work or lie down, and sees anyone who is up and about.
+Two people in the room are lost and found separately. It can be combined with
+`sees_still` and `covers`, and leaves every other sensor's history as it was.
+
+### Sensors that see different things
+
+Two presence sensors in a room often disagree because they don't see the same thing. An
+mmWave can cover part of a room, and a seat or a computer can be one person's:
+
+```yaml
+bedroom:
+  sensors: {mmwave: 2, bed_pad: 2, desk: 1, chair: 1}
+  covers:
+    mmwave_1: [bed]
+    mmwave_2: [desk, seats]
+  used_by: {desk_1: sam, chair_1: sam}
+```
+
+- **`covers`** is a list of `bed` (asleep, or lying awake), `desk` (working) and `seats`
+  (anything else done sitting down). The sensor sees whoever is there, half the time
+  sees someone walking about the room, and otherwise may catch them for a moment as they
+  come in. What someone is doing says where they are; for time nothing more is said of,
+  the room's purpose does: at the desk in a `working` room, sitting in a `social`,
+  `sleeping` or `eating` one, about the room in any other.
+- **`used_by`** ties a `sofa`, `chair`, `toilet_seat`, `desk` or `media`, or an
+  `appliance` that is a `screen` (a console, a monitor), to a resident or a
+  visitor, by id. Nobody else sets it off. `bed_pad` is already one person's.
+
+Both work with [`sees_still`](#losing-someone-who-sits-still), and leave every other
+sensor's history as it was.
+
+### Seeing into the next room
+
+In an open-plan space, or through a wide opening, a sensor sees people in the room next
+to its own as well. A room can say which of its PIRs and mmWaves do, and where:
+
+```yaml
+kitchen:
+  sensors: {motion: 1, mmwave: 1}
+  sees_into: {mmwave_1: [dining_room]}
+dining_room:
+  sensors: {mmwave: 1}
+  sees_into: {mmwave_1: [kitchen]}
+```
+
+It sees the other room as well as its own, with the same hold time and the same faults.
+`covers` is only for its own room. It works one way unless both rooms say so. The truth
+stays who is in the room itself, so such a sensor is right that someone is there and wrong
+about where, and every other sensor's history stays as it was.
+
+### Using a room without leaving it
+
+By default buttons are pressed and doors move as people walk in and out. People also do
+those things and stay. A room can say how often, in times an hour while someone awake is
+there, and where a door leads:
+
+```yaml
+kitchen:
+  sensors: {door: 2, button: 1, appliance: 2}
+  appliances: [kettle, lamp]
+  mid_stay: {button: 0.5, door_1: 0.2, appliance: {from: 0.1, to: 0.5}}
+  leads_to: {door_1: hall, door_2: elsewhere}
+```
+
+- **`mid_stay`** is for a `button`, a `door`, a `window`, and an `appliance` that is a `kettle`,
+  `lamp` or `screen`. A button is pressed and a kettle boiled. A door, lamp or screen is
+  changed from however it was, four times in ten until they leave, and otherwise for eight
+  minutes or so. It is never within a minute of coming or going.
+  A `window` normally opens and shuts at random, whoever is there. With `mid_stay`
+  someone in the room opens it, typically for 45 minutes. Half the time they shut it
+  before they go if it is still open; otherwise it stays open until someone awake is
+  back. The room's CO2, temperature and humidity follow its window, so they change.
+- **`leads_to`** names the room on the other side of a door, which then opens only for
+  people going straight between the two. `elsewhere` is the garden: that door is shut,
+  except when someone in the room opens it, for well under a minute to several, at its
+  `mid_stay` rate or 0.3 times an hour. A door without `leads_to` opens for everyone who
+  comes or goes, and the entrance's first door is always the front door.
+
+People stay in the room throughout, so the truth doesn't change, and nor does any other
+sensor's history, but for the air by a window. The proportions are assumptions.
+
+### Left on
+
+A computer or a console that is on usually means that someone is there, but people leave
+them on. A room can say how often, for a `desk`, a `media` or an `appliance` that is a
+`screen`:
+
+```yaml
+study:
+  sensors: {desk: 1, media: 1}
+  left_on:
+    desk_1: {chance: 0.2, hours: 3}
+```
+
+One time in five that everyone who uses it leaves the room while it is in use, it stays
+on: typically for three hours, sometimes for much longer, whoever comes and goes
+meanwhile. If it is someone's (`used_by`), it goes by when they leave. It comes on top of
+the few minutes a TV or a screen is sometimes left on for anyway, and leaves the truth and
+every other sensor's history as they were. A `power` plug isn't affected.
+
 ### Noise and drift
 
 Two CO2 sensors side by side don't agree. Each reading is a little off (noise),
@@ -257,6 +415,7 @@ kitchen:
 | `offline` | Unavailable from the start; turn on its `_online` helper to bring it back. |
 | `dropouts` | Drops off the network for half a minute to ten minutes, a couple of times a day. |
 | `stuck` | Sticks on for hours every few days. |
+| `sticks_rarely` | The same, but only every three weeks or so. |
 | `flapping` | Bursts of on/off every few seconds for a few minutes, a couple of times a day. |
 | `loses_presence` | Reports nobody there for two to ten minutes at a time, about every other hour the room is occupied. It only removes what the sensor reported, so it never comes on in an empty room. |
 | `timer` | Also comes on by itself 09:30-11:00 and 13:30-15:00 every day, whoever is home: a TV on a timer, for away mode to see through. |
