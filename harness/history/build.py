@@ -163,7 +163,7 @@ def _draw_runs(
     if spec.model == MODEL_PIR:
         sensor.runs = _pir_runs(spec, history, rng)
     elif spec.model == MODEL_MMWAVE:
-        sensor.runs = _mmwave_runs(spec, history, rng)
+        sensor.runs = _mmwave_runs(spec, history, rng, seed, entity_id)
     elif spec.model == MODEL_DESK and lived_in:
         # Its own stream: adding a desk to a room leaves the room's other
         # sensors as they were.

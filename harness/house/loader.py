@@ -74,6 +74,7 @@ from .channels import (
     FAULT_TIMER,
     FAULT_UNAVAILABLE_WHEN_OFF,
     HOLD_CHANNELS,
+    STILL_CHANNELS,
     SWITCHED_OFF_CHANNELS,
     Fault,
 )
@@ -107,6 +108,8 @@ _FAULTS = frozenset(
 #: What can go wrong with a sensor that reads numbers: the other faults
 #: change when something switches on and off.
 _NUMERIC_FAULTS = frozenset({FAULT_DROPOUTS, FAULT_OFFLINE, FAULT_SILENT})
+#: Minutes an mmWave can be said to see someone still for: a day.
+_LONGEST_STILL = 24 * 60
 #: Seconds a PIR or mmWave can be set to hold on for: a day.
 _LONGEST_HOLD = 86400
 #: Day plans the harness has built in, for the people who live there.
@@ -264,6 +267,7 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
             "hold",
             "noise",
             "drift",
+            "sees_still",
             "shares",
             "metadata",
             "wifi_covers",
@@ -410,6 +414,16 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
             read=_error,
             decimals=2,
         ),
+        sees_still=_by_sensor(
+            spec.get("sees_still", {}),
+            f"{where}.sees_still",
+            slug,
+            sensors,
+            setting="sees_still time",
+            channels=STILL_CHANNELS,
+            read=_still,
+            decimals=2,
+        ),
         shares=_names(
             spec.get("shares", []), f"{where}.shares", "sensors, like kitchen.motion_1"
         ),
@@ -431,6 +445,18 @@ def _hold(value: Any, where: str) -> float:
     ):
         raise ProfileError(
             f"{where}: seconds, from 1 to {_LONGEST_HOLD} (got {value!r})"
+        )
+    return float(value)
+
+
+def _still(value: Any, where: str) -> float:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not 0 <= value <= _LONGEST_STILL
+    ):
+        raise ProfileError(
+            f"{where}: minutes, from 0 to {_LONGEST_STILL} (got {value!r})"
         )
     return float(value)
 
