@@ -15,6 +15,7 @@ from ..profiles import (
     FAULT_FLAPPING,
     FAULT_LOSES_PRESENCE,
     FAULT_SILENT,
+    FAULT_STICKS_RARELY,
     FAULT_STUCK,
     FAULT_TIMER,
     MODEL_APPLIANCE,
@@ -60,6 +61,7 @@ from .sensors.fixtures import (
     door_between_runs,
 )
 from .sensors.furniture import _activities, _desk_runs, _pad_runs, _seat_runs
+from .sensors.left_on import for_one, left_on
 from .sensors.midstay import back_door_runs, used_mid_stay
 from .sensors.numeric import _power_samples, _wifi_samples
 from .sensors.presence import _mmwave_runs, _pir_runs
@@ -176,6 +178,7 @@ def _draw_runs(
         return spec.p_active(*head_count(moment))
 
     lived_in = history.residents is not None
+    own = random.Random(f"usedby:{seed}:{entity_id}:{history.start.isoformat()}")
     if spec.model == MODEL_PIR:
         sensor.runs = _pir_runs(spec, history, rng, seed, entity_id)
     elif spec.model == MODEL_MMWAVE:
@@ -204,8 +207,17 @@ def _draw_runs(
             sensor.runs = door_between_runs(history, spec.leads_to, seed, entity_id)
     elif spec.model == MODEL_APPLIANCE and lived_in:
         sensor.runs = _appliance_runs(spec, history, rng, index, seed)
+        if spec.used_by is not None:
+            # Again, for them: what was drawn above is the room's own stream.
+            sensor.runs = _appliance_runs(
+                spec, for_one(history, spec.used_by), own, index, seed
+            )
     elif spec.model == MODEL_MEDIA and lived_in:
         sensor.runs, sensor.states = _media_runs(history, rng)
+        if spec.used_by is not None:
+            sensor.runs, sensor.states = _media_runs(
+                for_one(history, spec.used_by), own
+            )
     else:
         sensor.runs = list(
             _walk(history.start, history.end, target, spec.mean_active_minutes, rng)
@@ -241,8 +253,9 @@ def _apply_fault(
     fault_rng: random.Random,
 ) -> None:
     """Break a sensor's history in the way its fault does."""
-    if fault == FAULT_STUCK:
-        stuck = _episodes(history, fault_rng, per_day=1 / 3, minutes=(120.0, 480.0))
+    if fault in (FAULT_STUCK, FAULT_STICKS_RARELY):
+        often = 1 / 3 if fault == FAULT_STUCK else 1 / 21
+        stuck = _episodes(history, fault_rng, per_day=often, minutes=(120.0, 480.0))
         active = [(r.start, r.end) for r in sensor.runs if r.active]
         sensor.runs = _alternating([*active, *stuck], history.start, history.end)
         sensor.states = []
@@ -309,6 +322,10 @@ def _generate_sensor(
 
     _draw_runs(sensor, spec, history, rng, head_count, index, seed)
     _add_pulses(sensor, spec, history, rng, index)
+    if spec.left_on is not None:
+        sensor.runs, sensor.states = left_on(
+            sensor.runs, sensor.states, spec, history, seed, entity_id
+        )
     if spec.leads_to == ELSEWHERE:
         sensor.runs = back_door_runs(spec, history, seed, entity_id)
     elif spec.mid_stay is not None:

@@ -1190,6 +1190,16 @@
                 }
             }
         ],
+        "./harness/history/sensors/left_on.py": [
+            {
+                "code": "reportPrivateUsage",
+                "range": {
+                    "startColumn": 24,
+                    "endColumn": 36,
+                    "lineCount": 1
+                }
+            }
+        ],
         "./harness/history/sensors/midstay.py": [
             {
                 "code": "reportPrivateUsage",

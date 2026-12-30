@@ -280,7 +280,8 @@ bedroom:
   come in. What someone is doing says where they are; for time nothing more is said of,
   the room's purpose does: at the desk in a `working` room, sitting in a `social`,
   `sleeping` or `eating` one, about the room in any other.
-- **`used_by`** ties a `sofa`, `chair`, `toilet_seat` or `desk` to a resident or a
+- **`used_by`** ties a `sofa`, `chair`, `toilet_seat`, `desk` or `media`, or an
+  `appliance` that is a `screen` (a console, a monitor), to a resident or a
   visitor, by id. Nobody else sets it off. `bed_pad` is already one person's.
 
 Both work with [`sees_still`](#losing-someone-who-sits-still), and leave every other
@@ -331,6 +332,25 @@ kitchen:
 
 People stay in the room throughout, so the truth doesn't change, and nor does any other
 sensor's history. The proportions are assumptions.
+
+### Left on
+
+A computer or a console that is on usually means that someone is there, but people leave
+them on. A room can say how often, for a `desk`, a `media` or an `appliance` that is a
+`screen`:
+
+```yaml
+study:
+  sensors: {desk: 1, media: 1}
+  left_on:
+    desk_1: {chance: 0.2, hours: 3}
+```
+
+One time in five that everyone who uses it leaves the room while it is in use, it stays
+on: typically for three hours, sometimes for much longer, whoever comes and goes
+meanwhile. If it is someone's (`used_by`), it goes by when they leave. It comes on top of
+the few minutes a TV or a screen is sometimes left on for anyway, and leaves the truth and
+every other sensor's history as they were. A `power` plug isn't affected.
 
 ### Noise and drift
 
@@ -391,6 +411,7 @@ kitchen:
 | `offline` | Unavailable from the start; turn on its `_online` helper to bring it back. |
 | `dropouts` | Drops off the network for half a minute to ten minutes, a couple of times a day. |
 | `stuck` | Sticks on for hours every few days. |
+| `sticks_rarely` | The same, but only every three weeks or so. |
 | `flapping` | Bursts of on/off every few seconds for a few minutes, a couple of times a day. |
 | `loses_presence` | Reports nobody there for two to ten minutes at a time, about every other hour the room is occupied. It only removes what the sensor reported, so it never comes on in an empty room. |
 | `timer` | Also comes on by itself 09:30-11:00 and 13:30-15:00 every day, whoever is home: a TV on a timer, for away mode to see through. |
