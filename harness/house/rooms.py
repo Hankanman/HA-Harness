@@ -9,7 +9,7 @@ from typing import Any
 
 from ..downtime import Downtime
 from ..household import Household
-from .channels import CHANNELS, ChannelSpec, Drift, Fault, Flicker, with_hold
+from .channels import CHANNELS, ChannelSpec, Drift, Fault, Flicker, LeftOn, with_hold
 from .routine import ProfileError
 
 #: Floors an area can be on: id -> (name, level).
@@ -128,6 +128,7 @@ class AreaSpec:
         mid_stay: How many times an hour someone who stays in the room uses its
             buttons, doors and appliances, likewise.
         leads_to: Where its doors lead, likewise: a room, or ``elsewhere``.
+        left_on: How often its computers, TVs and consoles are left on, likewise.
         left_out: Its sensors, by ``"channel:index"``, that integrations aren't
             told of (``leave_out``). They are there and work all the same.
         shares: Other rooms' sensors that are listed in this one too, as
@@ -175,6 +176,7 @@ class AreaSpec:
     used_by: Mapping[str, str] = field(default_factory=dict[str, str])
     mid_stay: Mapping[str, float] = field(default_factory=dict[str, float])
     leads_to: Mapping[str, str] = field(default_factory=dict[str, str])
+    left_on: Mapping[str, LeftOn] = field(default_factory=dict[str, LeftOn])
     left_out: frozenset[str] = frozenset()
     metadata: Mapping[str, Mapping[str, str | None]] = field(
         default_factory=dict[str, Mapping[str, str | None]]
@@ -221,6 +223,8 @@ class AreaSpec:
             spec = replace(
                 spec, covers=self.covers.get(key, ()), used_by=self.used_by.get(key)
             )
+        if key in self.left_on:
+            spec = replace(spec, left_on=self.left_on[key])
         if key in self.mid_stay or key in self.leads_to:
             spec = replace(
                 spec,

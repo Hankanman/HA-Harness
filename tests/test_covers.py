@@ -127,7 +127,10 @@ def test_the_other_sensors_and_people_stay_as_they_were() -> None:
         ("covers: {mmwave_steady_1: [sofa]}", "any of bed, desk, seats"),
         ("covers: {mmwave_steady_1: []}", "any of bed, desk, seats"),
         ("covers: {mmwave_steady_4: [bed]}", "not one of the room's sensors"),
-        ("used_by: {bed_pad_1: sam}", "only chair, desk, sofa, toilet_seat can be"),
+        (
+            "used_by: {bed_pad_1: sam}",
+            "only chair, desk, media, screen, sofa, toilet_seat can be",
+        ),
         ("used_by: {desk_1: jo}", "used_by.desk_1: nobody has the id 'jo'"),
     ],
 )

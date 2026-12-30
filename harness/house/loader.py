@@ -70,10 +70,12 @@ from .channels import (
     FAULT_LOSES_PRESENCE,
     FAULT_OFFLINE,
     FAULT_SILENT,
+    FAULT_STICKS_RARELY,
     FAULT_STUCK,
     FAULT_TIMER,
     FAULT_UNAVAILABLE_WHEN_OFF,
     HOLD_CHANNELS,
+    LEFT_ON_CHANNELS,
     MID_STAY_APPLIANCES,
     MID_STAY_CHANNELS,
     OWNED_CHANNELS,
@@ -83,6 +85,7 @@ from .channels import (
     SWITCHED_OFF_CHANNELS,
     Fault,
     Flicker,
+    LeftOn,
 )
 from .rooms import FLOORS, AreaSpec, OccupancySpec, Profile, day_routine
 from .routine import ProfileError, parse_routine, parse_week
@@ -106,6 +109,7 @@ _FAULTS = frozenset(
         FAULT_LOSES_PRESENCE,
         FAULT_OFFLINE,
         FAULT_SILENT,
+        FAULT_STICKS_RARELY,
         FAULT_STUCK,
         FAULT_TIMER,
         FAULT_UNAVAILABLE_WHEN_OFF,
@@ -281,6 +285,7 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
             "used_by",
             "mid_stay",
             "leads_to",
+            "left_on",
             "shares",
             "metadata",
             "wifi_covers",
@@ -443,7 +448,12 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
         flickers=_flickers(spec.get("flickers", {}), f"{where}.flickers", sensors),
         covers=_covers(spec.get("covers", {}), f"{where}.covers", sensors),
         sees_into=_sees_into(spec.get("sees_into", {}), f"{where}.sees_into", sensors),
-        used_by=_used_by(spec.get("used_by", {}), f"{where}.used_by", sensors),
+        used_by=_used_by(
+            spec.get("used_by", {}), f"{where}.used_by", sensors, appliances
+        ),
+        left_on=_left_on(
+            spec.get("left_on", {}), f"{where}.left_on", sensors, appliances
+        ),
         mid_stay=_mid_stay(
             spec.get("mid_stay", {}), f"{where}.mid_stay", slug, sensors, appliances
         ),
@@ -689,16 +699,51 @@ def _sees_into(
     return found
 
 
-def _used_by(value: Any, where: str, sensors: Mapping[str, Any]) -> dict[str, str]:
+def _is_screen(channel: str, index: int, appliances: list[str]) -> bool:
+    """Whether a sensor is a screen, or not an appliance at all."""
+    kind = dict(enumerate(appliances, start=1)).get(index)
+    return channel != "appliance" or kind == APPLIANCE_SCREEN
+
+
+def _left_on(
+    value: Any, where: str, sensors: Mapping[str, Any], appliances: list[str]
+) -> dict[str, LeftOn]:
+    """How often some of its computers, TVs and consoles are left on."""
+    found: dict[str, LeftOn] = {}
+    for key, raw in _mapping(value, where).items():
+        here = f"{where}.{key}"
+        channel, index = _numbered(str(key), here, sensors)
+        if channel not in LEFT_ON_CHANNELS or not _is_screen(
+            channel, index, appliances
+        ):
+            raise ProfileError(f"{here}: only a desk, a media or a screen is left on")
+        raw = _mapping(raw, here)
+        _keys(raw, here, {"chance", "hours"}, {"chance", "hours"})
+        for name, most in (("chance", 1), ("hours", 24)):
+            amount = raw[name]
+            if (
+                isinstance(amount, bool)
+                or not isinstance(amount, (int, float))
+                or not 0 <= amount <= most
+            ):
+                raise ProfileError(
+                    f"{here}.{name}: a number from 0 to {most} (got {amount!r})"
+                )
+        found[f"{channel}:{index}"] = LeftOn(float(raw["chance"]), float(raw["hours"]))
+    return found
+
+
+def _used_by(
+    value: Any, where: str, sensors: Mapping[str, Any], appliances: list[str]
+) -> dict[str, str]:
     """Whose some of its seats and computers are, by ``channel:index``."""
     found: dict[str, str] = {}
     for key, raw in _mapping(value, where).items():
         here = f"{where}.{key}"
         channel, index = _numbered(str(key), here, sensors)
-        if channel not in OWNED_CHANNELS:
-            raise ProfileError(
-                f"{here}: only {', '.join(sorted(OWNED_CHANNELS))} can be someone's"
-            )
+        if channel not in OWNED_CHANNELS or not _is_screen(channel, index, appliances):
+            kinds = sorted((OWNED_CHANNELS - {"appliance"}) | {"screen"})
+            raise ProfileError(f"{here}: only {', '.join(kinds)} can be someone's")
         found[f"{channel}:{index}"] = str(raw)
     return found
 

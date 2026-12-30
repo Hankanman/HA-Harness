@@ -151,6 +151,19 @@ class NumericModel:
 
 
 @dataclass(frozen=True, slots=True)
+class LeftOn:
+    """How often something is left on when whoever used it goes.
+
+    Attributes:
+        chance: The chance each time.
+        hours: How long it typically stays on.
+    """
+
+    chance: float
+    hours: float
+
+
+@dataclass(frozen=True, slots=True)
 class Flicker:
     """How an mmWave comes and goes while someone sits still, in typical times.
 
@@ -219,6 +232,7 @@ class ChannelSpec:
         used_by: Whose seat or computer it is, by id; ``None`` for anyone's.
         mid_stay: How many times an hour someone awake in the room uses it and
             stays there; ``None`` for never.
+        left_on: How often a computer, TV or console is left on, if it is.
         leads_to: For a door, the room on the other side, or ``elsewhere`` for
             the garden; ``None`` where it is the room's only way in.
         extra_states: Other idle states the helper offers (a blind is
@@ -274,6 +288,7 @@ class ChannelSpec:
     used_by: str | None = None
     mid_stay: float | None = None
     leads_to: str | None = None
+    left_on: LeftOn | None = None
 
     @property
     def is_numeric(self) -> bool:
@@ -622,9 +637,18 @@ STILL_CHANNELS = frozenset(
 BED, DESK, SEATS = "bed", "desk", "seats"
 SPOTS = (BED, DESK, SEATS)
 
-#: The kinds that can be one person's.
+#: The kinds that can be one person's: of the appliances, a screen.
 OWNED_CHANNELS = frozenset(
-    kind for kind, spec in CHANNELS.items() if spec.model in (MODEL_DESK, MODEL_SEAT)
+    kind
+    for kind, spec in CHANNELS.items()
+    if spec.model in (MODEL_APPLIANCE, MODEL_DESK, MODEL_MEDIA, MODEL_SEAT)
+)
+
+#: The kinds that can be left on: of the appliances, a screen.
+LEFT_ON_CHANNELS = frozenset(
+    kind
+    for kind, spec in CHANNELS.items()
+    if spec.model in (MODEL_APPLIANCE, MODEL_DESK, MODEL_MEDIA)
 )
 
 #: The kinds someone can use while they stay in the room, and the appliances.
@@ -656,6 +680,8 @@ FAULT_OFFLINE = "offline"
 FAULT_DROPOUTS = "dropouts"
 #: Sticks on for hours every few days, then recovers.
 FAULT_STUCK = "stuck"
+#: The same, but only every few weeks: a good sensor, most of the time.
+FAULT_STICKS_RARELY = "sticks_rarely"
 #: Flaps on and off every few seconds for a few minutes, a couple of times
 #: a day (interference, a failing contact).
 FAULT_FLAPPING = "flapping"

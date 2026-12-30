@@ -137,9 +137,10 @@ letters, digits and `_`, starting with a letter (`living_room`, not
 | `flickers` | steady | An mmWave that comes and goes while someone sits still: `{mmwave_1: {sees: 30, loses: 20}}`. See [Flickering](house-model.md#flickering). |
 | `covers` | the whole room | Which part of the room an mmWave sees: `{mmwave_2: [desk]}`. See [Sensors that see different things](house-model.md#sensors-that-see-different-things). |
 | `sees_into` | its own room only | Other rooms a PIR or mmWave also sees: `{motion_1: [dining_room]}`. See [Seeing into the next room](house-model.md#seeing-into-the-next-room). |
-| `used_by` | anyone | Whose a seat or a computer is, by id: `{chair_1: sam}`. |
+| `used_by` | anyone | Whose a seat, computer, TV or `screen` is, by id: `{chair_1: sam}`. |
 | `mid_stay` | never | How often someone who stays in the room uses its buttons, doors and appliances, in times an hour: `{button: 0.5}`. See [Using a room without leaving it](house-model.md#using-a-room-without-leaving-it). |
 | `leads_to` | the way in | Where a door leads: another room, or `elsewhere` for the garden: `{door_1: elsewhere}`. |
+| `left_on` | | How often a `desk`, a `media` or a `screen` is left on when whoever used it goes, and typically for how long: `{desk_1: {chance: 0.2, hours: 3}}`. See [Left on](house-model.md#left-on). |
 | `faults` | `[]` | Misbehaving sensors: `{sensor: motion, index: 2, kind: dropouts}`. See [Faults](house-model.md#faults). |
 | `hold` | each kind's own | How long its PIRs and mmWaves hold on, in seconds: `{motion: 90}`. See [Hold times](house-model.md#hold-times). |
 | `retriggers` | none | Which of its PIRs hold on again each time they see someone move: `[motion_1]`, or `[motion]` for all. See [Hold times](house-model.md#hold-times). |
@@ -333,7 +334,9 @@ harness invent rough --count 20 --sensors rough
 [see into the next room](house-model.md#seeing-into-the-next-room); and people
 [use the room while they stay in it](house-model.md#using-a-room-without-leaving-it):
 they press buttons, switch lamps and shut doors without leaving, and a kitchen's door
-sensor may be on the back door. It is **still being added to**, so the same seed may
+sensor may be on the back door. Some computers, TVs and consoles are one person's or
+[left on](house-model.md#left-on), and one presence sensor in ten sticks on every few
+weeks. It is **still being added to**, so the same seed may
 give other sensors in the next release. `plain`, `mild` and `rough` stay as they are.
 
 It is the same house with the same people, who live the same days, so you can compare

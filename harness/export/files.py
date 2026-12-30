@@ -149,6 +149,11 @@ def _answers(profile: Profile) -> dict[str, Any]:
                 "covers": list(area.covers.get(f"{channel}:{index}", ())) or None,
                 "sees_into": list(area.sees_into.get(f"{channel}:{index}", ())) or None,
                 "used_by": area.used_by.get(f"{channel}:{index}"),
+                "left_on": (
+                    asdict(habit)
+                    if (habit := area.left_on.get(f"{channel}:{index}"))
+                    else None
+                ),
                 "mid_stay": area.mid_stay.get(f"{channel}:{index}"),
                 "leads_to": area.leads_to.get(f"{channel}:{index}"),
             }

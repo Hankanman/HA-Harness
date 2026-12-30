@@ -137,6 +137,7 @@ def imperfect(house: dict[str, Any], level: str, rng: random.Random) -> None:
             room["used_by"] = used_by
     if level == LIFELIKE:
         _open_plan(house, rng)
+        _switched(house, sleeps, rng)
         for slug, room in house["rooms"].items():
             _lived_in(slug, room, house["layout"]["doors"], rng)
             _flickers(room, rng)
@@ -228,6 +229,50 @@ def _open_plan(house: dict[str, Any], rng: random.Random) -> None:
                     if rng.random() < _THROUGH:
                         seen = rooms[slug].setdefault("sees_into", {})
                         seen.setdefault(f"{kind}_{n}", []).append(other)
+
+
+#: How many homes have a console, one person's; how many computers, TVs and consoles
+#: are ever left on; and how many sensors of people stick on once in a while.
+_CONSOLE, _LEFT_ON, _STICKS = 0.3, 0.6, 0.1
+
+
+def _switched(
+    house: dict[str, Any], sleeps: dict[str, int], rng: random.Random
+) -> None:
+    """Things left on, and whose they are, and the odd sensor that sticks."""
+    people = [person["id"] for person in house["people"]]
+    beds = {person["bedroom"]: person["id"] for person in house["people"]}
+    social = [s for s, room in house["rooms"].items() if room["purpose"] == "social"]
+    if social and rng.random() < _CONSOLE:
+        room = house["rooms"][rng.choice(social)]
+        # Only as the last of the room's sensors, which leaves the others as they were.
+        if "appliance" not in room["sensors"]:
+            room["sensors"]["appliance"] = 1
+            room["appliances"] = ["screen"]
+            room.setdefault("used_by", {})["appliance_1"] = rng.choice(people)
+    for slug, room in house["rooms"].items():
+        sensors: dict[str, int] = room["sensors"]
+        if "media" in sensors and sleeps.get(slug) == 1 and rng.random() < 0.5:
+            room.setdefault("used_by", {})["media_1"] = beds[slug]
+        screens = [
+            f"appliance_{n}"
+            for n, kind in enumerate(room.get("appliances", []), start=1)
+            if kind == "screen"
+        ]
+        desks = [f"desk_{n}" for n in range(1, sensors.get("desk", 0) + 1)]
+        for name in [*(["media_1"] if "media" in sensors else []), *desks, *screens]:
+            if rng.random() < _LEFT_ON:
+                room.setdefault("left_on", {})[name] = {
+                    "chance": round(min(0.8, 0.12 * rng.lognormvariate(0, 0.8)), 2),
+                    "hours": round(min(12, 2.0 * rng.lognormvariate(0, 0.6)), 1),
+                }
+        broken = {fault["sensor"] for fault in room.get("faults", [])}
+        for kind, count in sensors.items():
+            for n in range(1, count + 1) if kind in HOLD_CHANNELS - broken else ():
+                if rng.random() < _STICKS:
+                    room.setdefault("faults", []).append(
+                        {"sensor": kind, "index": n, "kind": "sticks_rarely"}
+                    )
 
 
 __all__ = ["LEVELS", "PLAIN", "imperfect"]
