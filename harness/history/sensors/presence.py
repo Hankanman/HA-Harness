@@ -33,6 +33,9 @@ def _pir_runs(spec: ChannelSpec, history: AreaHistory, rng: random.Random) -> li
     tells a PIR from a presence sensor, and it goes quiet while someone
     sits still: the gap the motion timeout bridges.
 
+    One that ``retriggers`` holds on again at each trigger instead, and so for
+    minutes while someone is busy.
+
     With a household, it also fires as someone walks in.
     """
     head_count = _presence_at(history.presence)
@@ -84,6 +87,9 @@ def _pir_runs(spec: ChannelSpec, history: AreaHistory, rng: random.Random) -> li
     triggers.sort()
 
     hold = timedelta(seconds=spec.hold_seconds)
+    if spec.retriggers:
+        spans = [(moment, moment + hold) for moment in triggers]
+        return _alternating(spans, history.start, history.end)
     blind = timedelta(seconds=spec.blind_seconds)
     detections: list[tuple[datetime, datetime]] = []
     ready = history.start

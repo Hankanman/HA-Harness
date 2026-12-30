@@ -198,6 +198,11 @@ A range is drawn from the sensor's own name, so a sensor has the same hold in
 every run and under every seed. Changing one sensor's hold leaves every other
 sensor's history as it was.
 
+After a detection a PIR is blind for 15 seconds, so it is never on for longer than its
+hold time. Many real ones start the time again whenever they see someone move, and so
+stay on for minutes in a busy room. `retriggers: [motion_1]` makes one do that
+(`[motion]` for all of the room's). It sees the same movements either way.
+
 ### Losing someone who sits still
 
 By default an mmWave sees anyone awake for as long as they are in the room. Many real

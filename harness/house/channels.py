@@ -204,6 +204,8 @@ class ChannelSpec:
         trigger_rate: PIR triggers per minute per person moving.
         hold_seconds: How long one PIR detection holds it on.
         blind_seconds: How long a PIR is blind after a detection.
+        retriggers: Whether a PIR holds on again each time it sees someone move,
+            and isn't blind after.
         release_seconds: How long an mmWave sensor stays on after the
             room empties (its "unoccupied delay").
         phantoms_per_hour: Brief false mmWave detections in an empty room.
@@ -253,6 +255,7 @@ class ChannelSpec:
     trigger_rate: float = 1.5
     hold_seconds: float = 45.0
     blind_seconds: float = 15.0
+    retriggers: bool = False
     release_seconds: float = 30.0
     phantoms_per_hour: float = 0.0
     sleeper_dropouts_per_hour: float = 0.0
@@ -601,6 +604,11 @@ CHANNELS: dict[str, ChannelSpec] = {
 #: The kinds whose hold time a house can set.
 HOLD_CHANNELS = frozenset(
     kind for kind, spec in CHANNELS.items() if spec.model in (MODEL_PIR, MODEL_MMWAVE)
+)
+
+#: The kinds that can hold on again while they are on.
+RETRIGGER_CHANNELS = frozenset(
+    kind for kind, spec in CHANNELS.items() if spec.model == MODEL_PIR
 )
 
 #: The kinds a house can say lose someone who sits still.

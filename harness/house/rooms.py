@@ -114,6 +114,8 @@ class AreaSpec:
             ``channel:index``, where that isn't the usual.
         holds: How long its PIRs and mmWaves hold on, in seconds, by
             ``"channel:index"``. One that isn't here has its kind's own.
+        retriggers: Which of its PIRs, by ``"channel:index"``, hold on again each
+            time they see someone move.
         noise: How noisy its air sensors are, in their unit, by
             ``"channel:index"``. One that isn't here has its kind's own.
         drift: How far their readings wander from the truth, likewise.
@@ -158,6 +160,7 @@ class AreaSpec:
     damp: float = 0.0
     shares: tuple[str, ...] = ()
     holds: Mapping[str, float] = field(default_factory=dict[str, float])
+    retriggers: frozenset[str] = frozenset()
     noise: Mapping[str, float] = field(default_factory=dict[str, float])
     drift: Mapping[str, float] = field(default_factory=dict[str, float])
     sees_still: Mapping[str, float] = field(default_factory=dict[str, float])
@@ -194,6 +197,8 @@ class AreaSpec:
         spec, key = CHANNELS[channel], f"{channel}:{index}"
         if (seconds := self.holds.get(key)) is not None:
             spec = with_hold(spec, seconds)
+        if key in self.retriggers:
+            spec = replace(spec, retriggers=True)
         if (noise := self.noise.get(key)) is not None:
             spec = replace(spec, noise=noise)
         if amount := self.drift.get(key):
