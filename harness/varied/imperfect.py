@@ -3,7 +3,7 @@
 ``imperfect`` takes a finished house and changes only what is fitted in rooms that
 have sensors already: how well each mmWave sees someone who sits still, which part of
 the room it covers, and what else beside it says someone is there. ``lifelike`` also
-has people use doors, buttons and appliances while they stay in a room. Nobody's life
+has some mmWaves flicker, and has people use doors, buttons and appliances while they stay in a room. Nobody's life
 and no room changes, so a seed's houses have the same truth at every level.
 
 ``mild`` and ``rough`` are finished: results have been measured on them, so what is
@@ -138,6 +138,7 @@ def imperfect(house: dict[str, Any], level: str, rng: random.Random) -> None:
     if level == LIFELIKE:
         for slug, room in house["rooms"].items():
             _lived_in(slug, room, house["layout"]["doors"], rng)
+            _flickers(room, rng)
 
 
 #: How often someone uses each kind and stays, in times an hour: the middle room's.
@@ -165,6 +166,30 @@ def _lived_in(
         # People put a sensor on the way out before they put one on the way in.
         weights = [6 if other == ELSEWHERE else 1 for other in beside]
         room["leads_to"] = {"door_1": rng.choices(beside, weights)[0]}
+
+
+#: How many mmWaves flicker, and how many of those go blind as well.
+_FLICKER, _BLIND = 0.2, 0.4
+
+
+def _flickers(room: dict[str, Any], rng: random.Random) -> None:
+    """Some of a room's mmWaves come and go while someone sits still."""
+    for name in list(room.get("sees_still", {})):
+        if name.startswith("mmwave_slow") or rng.random() >= _FLICKER:
+            continue
+        how = {
+            "sees": round(min(600, max(5, 40 * rng.lognormvariate(0, 0.6)))),
+            "loses": round(min(600, max(5, 25 * rng.lognormvariate(0, 0.6)))),
+        }
+        if rng.random() < _BLIND:
+            how |= {"blind": rng.randint(15, 60), "every": rng.randint(5, 40)}
+        room.setdefault("flickers", {})[name] = how
+        # Instead of losing them for one quiet spell at a time, and quick to clear, or
+        # it wouldn't show.
+        del room["sees_still"][name]
+        room.setdefault("hold", {})[name] = rng.randint(1, 10)
+    if not room.get("sees_still", True):
+        del room["sees_still"]
 
 
 __all__ = ["LEVELS", "PLAIN", "imperfect"]

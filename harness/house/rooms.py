@@ -9,7 +9,7 @@ from typing import Any
 
 from ..downtime import Downtime
 from ..household import Household
-from .channels import CHANNELS, ChannelSpec, Drift, Fault, with_hold
+from .channels import CHANNELS, ChannelSpec, Drift, Fault, Flicker, with_hold
 from .routine import ProfileError
 
 #: Floors an area can be on: id -> (name, level).
@@ -119,6 +119,7 @@ class AreaSpec:
         drift: How far their readings wander from the truth, likewise.
         sees_still: How long its mmWaves go on seeing someone who has stopped
             moving, in minutes, likewise.
+        flickers: How they come and go while someone sits still, likewise.
         covers: The parts of the room they see, likewise.
         used_by: Whose its seats and computers are, likewise.
         mid_stay: How many times an hour someone who stays in the room uses its
@@ -160,6 +161,7 @@ class AreaSpec:
     noise: Mapping[str, float] = field(default_factory=dict[str, float])
     drift: Mapping[str, float] = field(default_factory=dict[str, float])
     sees_still: Mapping[str, float] = field(default_factory=dict[str, float])
+    flickers: Mapping[str, Flicker] = field(default_factory=dict[str, Flicker])
     covers: Mapping[str, tuple[str, ...]] = field(
         default_factory=dict[str, tuple[str, ...]]
     )
@@ -202,6 +204,8 @@ class AreaSpec:
             spec = replace(spec, drift=drift)
         if (minutes := self.sees_still.get(key)) is not None:
             spec = replace(spec, sees_still=minutes)
+        if (flicker := self.flickers.get(key)) is not None:
+            spec = replace(spec, flicker=flicker)
         if key in self.covers or key in self.used_by:
             spec = replace(
                 spec, covers=self.covers.get(key, ()), used_by=self.used_by.get(key)

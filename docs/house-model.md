@@ -232,6 +232,29 @@ than a real one.
 As with hold times, setting it for one sensor leaves every other sensor's history as it
 was.
 
+### Flickering
+
+`sees_still` loses someone for one quiet spell at a time. Some sensors come and go
+instead, again and again, with someone sitting there throughout:
+
+```yaml
+study:
+  sensors: {mmwave: 2}
+  hold: {mmwave: 5}
+  flickers:
+    mmwave_1: {sees: 30, loses: 20}                        # seconds
+    mmwave_2: {sees: 30, loses: 20, blind: 35, every: 10}  # blind and every: minutes
+```
+
+- **`sees`** and **`loses`** are how long it is typically on and off for. It is never on
+  for less than its [hold time](#hold-times), so give it a short one.
+- **`blind`**, with **`every`**, has it see nothing at all for much longer now and then:
+  typically for 35 minutes here, ten minutes or so after the last time.
+
+It only does so while they sit, work or lie down, and sees anyone who is up and about.
+Two people in the room are lost and found separately. It can be combined with
+`sees_still` and `covers`, and leaves every other sensor's history as it was.
+
 ### Sensors that see different things
 
 Two presence sensors in a room often disagree because they don't see the same thing. An

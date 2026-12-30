@@ -134,6 +134,7 @@ letters, digits and `_`, starting with a letter (`living_room`, not
 | `damp` | `0` | Percentage points the room's humidity sits above a dry room's all day: a bathroom that stays humid. From -40 to 40; readings are held to the helper's 0-100 range. |
 | `devices` | each sensor its own device | Groups of sensors that are one device: `[[motion:1, mmwave:1]]` for a multisensor. |
 | `sees_still` | never loses anyone | How long its mmWaves go on seeing someone who sits still, in minutes: `{mmwave: 10}`. See [Losing someone who sits still](house-model.md#losing-someone-who-sits-still). |
+| `flickers` | steady | An mmWave that comes and goes while someone sits still: `{mmwave_1: {sees: 30, loses: 20}}`. See [Flickering](house-model.md#flickering). |
 | `covers` | the whole room | Which part of the room an mmWave sees: `{mmwave_2: [desk]}`. See [Sensors that see different things](house-model.md#sensors-that-see-different-things). |
 | `used_by` | anyone | Whose a seat or a computer is, by id: `{chair_1: sam}`. |
 | `mid_stay` | never | How often someone who stays in the room uses its buttons, doors and appliances, in times an hour: `{button: 0.5}`. See [Using a room without leaving it](house-model.md#using-a-room-without-leaving-it). |
@@ -324,7 +325,8 @@ harness invent rough --count 20 --sensors rough
 - some [cover part of the room](house-model.md#sensors-that-see-different-things), and
   some have another mmWave, a bed pad, a sofa, chair or computer sensor beside them.
 
-`--sensors lifelike` has presence sensors like `rough`'s, and people
+`--sensors lifelike` has presence sensors like `rough`'s, but one in five
+[flickers](house-model.md#flickering) instead, and people
 [use the room while they stay in it](house-model.md#using-a-room-without-leaving-it):
 they press buttons, switch lamps and shut doors without leaving, and a kitchen's door
 sensor may be on the back door. It is **still being added to**, so the same seed may

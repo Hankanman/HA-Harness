@@ -151,6 +151,23 @@ class NumericModel:
 
 
 @dataclass(frozen=True, slots=True)
+class Flicker:
+    """How an mmWave comes and goes while someone sits still, in typical times.
+
+    Attributes:
+        sees: Seconds it is on for.
+        loses: Seconds it is off for.
+        blind: Minutes it sees nothing at all for now and then; 0 for never.
+        every: Minutes from the end of one of those to the next.
+    """
+
+    sees: float
+    loses: float
+    blind: float = 0.0
+    every: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
 class ChannelSpec:
     """One class of mock sensor: how it is exposed, and how it behaves.
 
@@ -194,6 +211,7 @@ class ChannelSpec:
             few.
         sees_still: How long an mmWave typically goes on seeing someone who has
             stopped moving, in minutes; ``None`` for one that never loses them.
+        flicker: How it comes and goes while someone sits still, if it does.
         covers: The parts of the room an mmWave sees (``SPOTS``); empty for all.
         used_by: Whose seat or computer it is, by id; ``None`` for anyone's.
         mid_stay: How many times an hour someone awake in the room uses it and
@@ -246,6 +264,7 @@ class ChannelSpec:
     noise: float | None = None
     drift: Drift | None = None
     sees_still: float | None = None
+    flicker: Flicker | None = None
     covers: tuple[str, ...] = ()
     used_by: str | None = None
     mid_stay: float | None = None
