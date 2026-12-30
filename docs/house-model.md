@@ -198,6 +198,40 @@ A range is drawn from the sensor's own name, so a sensor has the same hold in
 every run and under every seed. Changing one sensor's hold leaves every other
 sensor's history as it was.
 
+### Losing someone who sits still
+
+By default an mmWave sees anyone awake for as long as they are in the room. Many real
+ones don't: they lose someone who keeps still, and find them again when they stir. A
+room can say how long, in minutes, each goes on seeing someone who has stopped moving:
+
+```yaml
+study:
+  sensors: {mmwave: 2, desk: 1}
+  sees_still:
+    mmwave_1: 45                    # hardly ever loses anyone
+    mmwave_2: {from: 0.5, to: 10}   # its own, somewhere in between
+```
+
+At `0` it only sees someone stir, so it comes on in brief bursts. The time is a typical
+one: half the time the sensor does better, and now and then much better.
+
+How often someone stirs goes by what they are doing: about 60 times an hour when up and
+about, 15 sitting down (at a meal, watching TV), 10 at a desk, 6 lying in bed awake and
+3 asleep, and some stays are much stiller than others. That is the same for every
+mmWave in the room, so two of them tend to lose someone in the same quiet spell. A gap
+lasts until the person next stirs, from seconds to an hour or so. One shorter
+than the sensor's [hold time](#hold-times) doesn't show.
+
+**These numbers are assumptions.** We know of no published figures for how often such
+sensors lose people. Try a wide range rather than trust one value.
+
+A PIR's quiet spells are drawn separately, so it may see someone move in the same
+minute as the mmWave beside it loses them. That makes a room with both a little easier
+than a real one.
+
+As with hold times, setting it for one sensor leaves every other sensor's history as it
+was.
+
 ### Noise and drift
 
 Two CO2 sensors side by side don't agree. Each reading is a little off (noise),

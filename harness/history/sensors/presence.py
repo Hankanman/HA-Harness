@@ -9,6 +9,7 @@ from ...profiles import ChannelSpec
 from ..model import AreaHistory, Run
 from ..sensors.furniture import _in_bed_counter
 from ..signals import _alternating, _presence_at, _walk
+from . import still
 
 #: How often a PIR catches the cat walking into its room, how often it
 #: triggers while the cat prowls, and how often an mmWave sees it at all.
@@ -95,7 +96,11 @@ def _pir_runs(spec: ChannelSpec, history: AreaHistory, rng: random.Random) -> li
 
 
 def _mmwave_runs(
-    spec: ChannelSpec, history: AreaHistory, rng: random.Random
+    spec: ChannelSpec,
+    history: AreaHistory,
+    rng: random.Random,
+    seed: int | str,
+    entity_id: str,
 ) -> list[Run]:
     """An mmWave presence sensor: on while anyone is there, asleep or not.
 
@@ -106,6 +111,9 @@ def _mmwave_runs(
     curtain, a radiator), ``phantoms_per_hour``, and dropouts on a very still
     sleeper, ``sleeper_dropouts_per_hour``, which a long release delay
     hides.
+
+    One with ``sees_still`` set also loses people who are awake (``still``),
+    which takes the place of the dropouts on a sleeper.
     """
     detected: list[tuple[datetime, datetime]] = []
     dropout_rate = spec.sleeper_dropouts_per_hour / 3600.0
@@ -121,6 +129,8 @@ def _mmwave_runs(
             drop = moment + timedelta(seconds=rng.expovariate(dropout_rate))
         if moment < stretch.end:
             detected.append((moment, stretch.end))
+
+    seen = len(detected)
 
     # A cat is a small target: some stays it's seen, most it isn't.
     detected += [
@@ -146,6 +156,11 @@ def _mmwave_runs(
                     (moment, moment + timedelta(seconds=rng.uniform(5, 40)))
                 )
                 moment += timedelta(seconds=rng.expovariate(phantom_rate))
+
+    if spec.sees_still is not None:
+        # In place of what it saw of people, once that is drawn: the room's other
+        # sensors use the same stream, so they stay as they were.
+        detected[:seen] = still.seen(history, spec.sees_still, seed, entity_id)
 
     release = timedelta(seconds=spec.release_seconds)
     return _alternating(

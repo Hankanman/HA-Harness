@@ -117,6 +117,8 @@ class AreaSpec:
         noise: How noisy its air sensors are, in their unit, by
             ``"channel:index"``. One that isn't here has its kind's own.
         drift: How far their readings wander from the truth, likewise.
+        sees_still: How long its mmWaves go on seeing someone who has stopped
+            moving, in minutes, likewise.
         left_out: Its sensors, by ``"channel:index"``, that integrations aren't
             told of (``leave_out``). They are there and work all the same.
         shares: Other rooms' sensors that are listed in this one too, as
@@ -152,6 +154,7 @@ class AreaSpec:
     holds: Mapping[str, float] = field(default_factory=dict[str, float])
     noise: Mapping[str, float] = field(default_factory=dict[str, float])
     drift: Mapping[str, float] = field(default_factory=dict[str, float])
+    sees_still: Mapping[str, float] = field(default_factory=dict[str, float])
     left_out: frozenset[str] = frozenset()
     metadata: Mapping[str, Mapping[str, str | None]] = field(
         default_factory=dict[str, Mapping[str, str | None]]
@@ -186,6 +189,8 @@ class AreaSpec:
             draw = random.Random(f"drift:{self.slug}:{key}:{amount}")
             drift = Drift(amount, days=draw.uniform(10, 60), phase=draw.random())
             spec = replace(spec, drift=drift)
+        if (minutes := self.sees_still.get(key)) is not None:
+            spec = replace(spec, sees_still=minutes)
         return spec
 
     def fault(self, channel: str, index: int) -> str | None:

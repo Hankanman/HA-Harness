@@ -192,6 +192,8 @@ class ChannelSpec:
         phantoms_per_hour: Brief false mmWave detections in an empty room.
         sleeper_dropouts_per_hour: mmWave losing a sleeper for a minute or
             few.
+        sees_still: How long an mmWave typically goes on seeing someone who has
+            stopped moving, in minutes; ``None`` for one that never loses them.
         extra_states: Other idle states the helper offers (a blind is
             ``closed`` or ``open``).
         activity: The household activity (a segment label such as ``"work"``)
@@ -237,6 +239,7 @@ class ChannelSpec:
     min_stay_minutes: float = 0.0
     noise: float | None = None
     drift: Drift | None = None
+    sees_still: float | None = None
 
     @property
     def is_numeric(self) -> bool:
@@ -569,6 +572,11 @@ CHANNELS: dict[str, ChannelSpec] = {
 #: The kinds whose hold time a house can set.
 HOLD_CHANNELS = frozenset(
     kind for kind, spec in CHANNELS.items() if spec.model in (MODEL_PIR, MODEL_MMWAVE)
+)
+
+#: The kinds a house can say lose someone who sits still.
+STILL_CHANNELS = frozenset(
+    kind for kind, spec in CHANNELS.items() if spec.model == MODEL_MMWAVE
 )
 
 #: The kinds whose noise and drift a house can set.
