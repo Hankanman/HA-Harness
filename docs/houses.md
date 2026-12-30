@@ -141,6 +141,7 @@ letters, digits and `_`, starting with a letter (`living_room`, not
 | `leads_to` | the way in | Where a door leads: another room, or `elsewhere` for the garden: `{door_1: elsewhere}`. |
 | `faults` | `[]` | Misbehaving sensors: `{sensor: motion, index: 2, kind: dropouts}`. See [Faults](house-model.md#faults). |
 | `hold` | each kind's own | How long its PIRs and mmWaves hold on, in seconds: `{motion: 90}`. See [Hold times](house-model.md#hold-times). |
+| `retriggers` | none | Which of its PIRs hold on again each time they see someone move: `[motion_1]`, or `[motion]` for all. See [Hold times](house-model.md#hold-times). |
 | `noise` | each kind's own | How far its `temperature`, `humidity` and `co2` readings scatter, in their unit: `{co2: 30}`. See [Noise and drift](house-model.md#noise-and-drift). |
 | `drift` | none | How far those readings wander from the truth, likewise: `{co2: 80}`. |
 | `shares` | `[]` | Other rooms' sensors that are this room's too: `[kitchen.motion_1]`. See [Shared sensors](house-model.md#shared-sensors). |
@@ -326,7 +327,8 @@ harness invent rough --count 20 --sensors rough
   some have another mmWave, a bed pad, a sofa, chair or computer sensor beside them.
 
 `--sensors lifelike` has presence sensors like `rough`'s, but one in five
-[flickers](house-model.md#flickering) instead, and people
+[flickers](house-model.md#flickering) instead; half its PIRs
+[hold on again](house-model.md#hold-times) while someone is busy, and people
 [use the room while they stay in it](house-model.md#using-a-room-without-leaving-it):
 they press buttons, switch lamps and shut doors without leaving, and a kitchen's door
 sensor may be on the back door. It is **still being added to**, so the same seed may

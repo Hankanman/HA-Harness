@@ -77,6 +77,7 @@ from .channels import (
     MID_STAY_APPLIANCES,
     MID_STAY_CHANNELS,
     OWNED_CHANNELS,
+    RETRIGGER_CHANNELS,
     SPOTS,
     STILL_CHANNELS,
     SWITCHED_OFF_CHANNELS,
@@ -270,6 +271,7 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
             "devices",
             "faults",
             "hold",
+            "retriggers",
             "noise",
             "drift",
             "sees_still",
@@ -403,6 +405,9 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
             channels=HOLD_CHANNELS,
             read=_hold,
             decimals=1,
+        ),
+        retriggers=_retriggers(
+            spec.get("retriggers", []), f"{where}.retriggers", sensors
         ),
         noise=_by_sensor(
             spec.get("noise", {}),
@@ -581,6 +586,21 @@ def _flickers(value: Any, where: str, sensors: Mapping[str, Any]) -> dict[str, F
             given[name] = float(amount)
         found[f"{channel}:{index}"] = Flicker(**given)
     return found
+
+
+def _retriggers(value: Any, where: str, sensors: Mapping[str, Any]) -> frozenset[str]:
+    """Which of its PIRs hold on again: each by kind, or by kind and number."""
+    found: set[str] = set()
+    for name in _names(value, where, "sensors, like motion or motion_2"):
+        if name in sensors:
+            channel, indexes = name, range(1, sensors[name] + 1)
+        else:
+            channel, index = _numbered(name, f"{where}: {name}", sensors)
+            indexes = range(index, index + 1)
+        if channel not in RETRIGGER_CHANNELS:
+            raise ProfileError(f"{where}: {name}: only a PIR does")
+        found |= {f"{channel}:{index}" for index in indexes}
+    return frozenset(found)
 
 
 def _numbered(name: str, where: str, sensors: Mapping[str, Any]) -> tuple[str, int]:

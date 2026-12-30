@@ -136,6 +136,7 @@ def _answers(profile: Profile) -> dict[str, Any]:
                 "model": CHANNELS[channel].model,
                 "fault": area.fault(channel, index),
                 "hold_seconds": _hold(profile, area.slug, channel, index),
+                "retriggers": f"{channel}:{index}" in area.retriggers,
                 # As the profile sets them; null where it does not.
                 "noise": area.noise.get(f"{channel}:{index}"),
                 "drift": area.drift.get(f"{channel}:{index}"),

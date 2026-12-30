@@ -3,7 +3,7 @@
 ``imperfect`` takes a finished house and changes only what is fitted in rooms that
 have sensors already: how well each mmWave sees someone who sits still, which part of
 the room it covers, and what else beside it says someone is there. ``lifelike`` also
-has some mmWaves flicker, and has people use doors, buttons and appliances while they stay in a room. Nobody's life
+has some mmWaves flicker and some PIRs hold on again, and has people use doors, buttons and appliances while they stay in a room. Nobody's life
 and no room changes, so a seed's houses have the same truth at every level.
 
 ``mild`` and ``rough`` are finished: results have been measured on them, so what is
@@ -139,6 +139,7 @@ def imperfect(house: dict[str, Any], level: str, rng: random.Random) -> None:
         for slug, room in house["rooms"].items():
             _lived_in(slug, room, house["layout"]["doors"], rng)
             _flickers(room, rng)
+            _retriggers(room, rng)
 
 
 #: How often someone uses each kind and stays, in times an hour: the middle room's.
@@ -190,6 +191,17 @@ def _flickers(room: dict[str, Any], rng: random.Random) -> None:
         room.setdefault("hold", {})[name] = rng.randint(1, 10)
     if not room.get("sees_still", True):
         del room["sees_still"]
+
+
+#: How many PIRs hold on again each time they see someone move.
+_RETRIGGER = 0.5
+
+
+def _retriggers(room: dict[str, Any], rng: random.Random) -> None:
+    """Some of a room's PIRs stay on while someone is busy."""
+    each = [f"motion_{n}" for n in range(1, room["sensors"].get("motion", 0) + 1)]
+    if found := [name for name in each if rng.random() < _RETRIGGER]:
+        room["retriggers"] = found
 
 
 __all__ = ["LEVELS", "PLAIN", "imperfect"]
