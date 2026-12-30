@@ -74,6 +74,8 @@ from .channels import (
     FAULT_TIMER,
     FAULT_UNAVAILABLE_WHEN_OFF,
     HOLD_CHANNELS,
+    MID_STAY_APPLIANCES,
+    MID_STAY_CHANNELS,
     OWNED_CHANNELS,
     SPOTS,
     STILL_CHANNELS,
@@ -272,6 +274,8 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
             "sees_still",
             "covers",
             "used_by",
+            "mid_stay",
+            "leads_to",
             "shares",
             "metadata",
             "wifi_covers",
@@ -430,6 +434,15 @@ def _room(slug: str, spec: Any, where: str) -> AreaSpec:
         ),
         covers=_covers(spec.get("covers", {}), f"{where}.covers", sensors),
         used_by=_used_by(spec.get("used_by", {}), f"{where}.used_by", sensors),
+        mid_stay=_mid_stay(
+            spec.get("mid_stay", {}), f"{where}.mid_stay", slug, sensors, appliances
+        ),
+        leads_to=_leads_to(
+            spec.get("leads_to", {}),
+            f"{where}.leads_to",
+            sensors,
+            entrance=bool(spec.get("entrance", False)),
+        ),
         shares=_names(
             spec.get("shares", []), f"{where}.shares", "sensors, like kitchen.motion_1"
         ),
@@ -465,6 +478,69 @@ def _still(value: Any, where: str) -> float:
             f"{where}: minutes, from 0 to {_LONGEST_STILL} (got {value!r})"
         )
     return float(value)
+
+
+#: The most times an hour someone uses something and stays.
+_MOST_USES = 60
+
+
+def _uses_an_hour(value: Any, where: str) -> float:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not 0 <= value <= _MOST_USES
+    ):
+        raise ProfileError(
+            f"{where}: times an hour, from 0 to {_MOST_USES} (got {value!r})"
+        )
+    return float(value)
+
+
+def _mid_stay(
+    value: Any,
+    where: str,
+    slug: str,
+    sensors: Mapping[str, Any],
+    appliances: list[str],
+) -> dict[str, float]:
+    """How often people use things and stay, by ``channel:index``."""
+    found = _by_sensor(
+        value,
+        where,
+        slug,
+        sensors,
+        setting="mid_stay rate",
+        channels=MID_STAY_CHANNELS,
+        read=_uses_an_hour,
+        decimals=2,
+    )
+    for key in found:
+        channel, _, index = key.partition(":")
+        if channel != "appliance":
+            continue
+        kind = dict(enumerate(appliances, start=1)).get(int(index))
+        if kind not in MID_STAY_APPLIANCES:
+            raise ProfileError(
+                f"{where}: appliance_{index} is {kind or 'not named in appliances'}; "
+                f"only a {', '.join(sorted(MID_STAY_APPLIANCES))} can have one"
+            )
+    return found
+
+
+def _leads_to(
+    value: Any, where: str, sensors: Mapping[str, Any], *, entrance: bool
+) -> dict[str, str]:
+    """Where some of its doors lead, by ``channel:index``."""
+    found: dict[str, str] = {}
+    for key, raw in _mapping(value, where).items():
+        here = f"{where}.{key}"
+        channel, index = _numbered(str(key), here, sensors)
+        if channel != "door":
+            raise ProfileError(f"{here}: only a door leads anywhere")
+        if entrance and index == 1:
+            raise ProfileError(f"{here}: the entrance's first door is the front door")
+        found[f"{channel}:{index}"] = str(raw)
+    return found
 
 
 def _numbered(name: str, where: str, sensors: Mapping[str, Any]) -> tuple[str, int]:
@@ -827,6 +903,22 @@ def _check_used_by(areas: Mapping[str, AreaSpec], people: Collection[str]) -> No
                 )
 
 
+def _check_leads_to(
+    areas: Mapping[str, AreaSpec], spaces: Collection[str], *, lived_in: bool
+) -> None:
+    """A door leads to another room of a house people live in, or out of it."""
+    for area in areas.values():
+        for key, other in area.leads_to.items():
+            where = f"rooms.{area.slug}.leads_to.{key.replace(':', '_')}"
+            if not lived_in:
+                raise ProfileError(f"{where}: it takes people to use a door")
+            if other == area.slug:
+                raise ProfileError(f"{where}: a door leads to another room")
+            if other != OUTSIDE and other not in spaces:
+                known = ", ".join([*spaces, OUTSIDE])
+                raise ProfileError(f"{where}: no room {other!r} ({known})")
+
+
 def _check_shares(areas: Mapping[str, AreaSpec]) -> None:
     """Shared sensors are other rooms' sensors, each shared once."""
     for area in areas.values():
@@ -1018,6 +1110,7 @@ def _profile(data: Mapping[str, Any], *, thorough: bool = True) -> Profile:
         if "people" in data or "visitors" in data or "pets" in data:
             raise ProfileError("people: someone has to live there")
         _check_used_by(areas, ())
+        _check_leads_to(areas, spaces, lived_in=False)
         for area in areas.values():
             if area.occupancy is None:
                 raise ProfileError(
@@ -1037,6 +1130,7 @@ def _profile(data: Mapping[str, Any], *, thorough: bool = True) -> Profile:
         raise ProfileError(f"the id {slug!r} is used more than once")
     _check_follows(residents, visitors, pets, ids)
     _check_used_by(areas, [p.slug for p in (*residents, *visitors)])
+    _check_leads_to(areas, spaces, lived_in=True)
     description = str(data["description"])
     return Profile(
         name=name,

@@ -199,6 +199,18 @@ def exits(people: dict[str, list[Segment]], place: str) -> list[datetime]:
     return sorted(moments)
 
 
+def crossings(
+    people: dict[str, list[Segment]], place: str, other: str
+) -> list[datetime]:
+    """Every moment someone went straight from one of two places to the other."""
+    return sorted(
+        after.start
+        for timeline in people.values()
+        for before, after in pairwise(timeline)
+        if {before.place, after.place} == {place, other}
+    )
+
+
 def front_door(people: dict[str, list[Segment]]) -> list[datetime]:
     """Every moment someone left or came home."""
     moments: list[datetime] = []

@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from ...profiles import ChannelSpec
 from ...spans import complement, merge
-from ...timeline import awake_at_home, blind_moves, is_dark
+from ...timeline import awake_at_home, blind_moves, crossings, is_dark
 from ..model import AreaHistory, Run
 from ..signals import _alternating, _walk
 
@@ -32,7 +32,6 @@ def _door_runs(
 
     and a shut internal door is opened for a moment by anyone going through.
     """
-    tz = ZoneInfo(history.time_zone)
     start, end = history.start, history.end
     moment = timedelta(seconds=rng.uniform(15, 40))
     if history.area.entrance:
@@ -50,6 +49,33 @@ def _door_runs(
         opened = [(at, at + moment) for at in history.departures]
         return _alternating(opened, start, end)
 
+    return _internal_door_runs(
+        history, sorted([*history.entries, *history.exits]), moment, rng
+    )
+
+
+def door_between_runs(
+    history: AreaHistory, other: str, seed: int | str, entity_id: str
+) -> list[Run]:
+    """A door to one other room: it rests as any does, but opens for those using it.
+
+    From a stream of its own, so it leaves the room's others as they were.
+    """
+    rng = random.Random(f"between:{seed}:{entity_id}:{history.start.isoformat()}")
+    through = crossings(history.people, history.area.slug, other)
+    moment = timedelta(seconds=rng.uniform(15, 40))
+    return _internal_door_runs(history, through, moment, rng)
+
+
+def _internal_door_runs(
+    history: AreaHistory,
+    through: list[datetime],
+    moment: timedelta,
+    rng: random.Random,
+) -> list[Run]:
+    """Where a door inside the house rests, opened for a ``moment`` to go through."""
+    tz = ZoneInfo(history.time_zone)
+    start, end = history.start, history.end
     purpose = history.area.purpose
     shut: list[tuple[datetime, datetime]] = []
     if purpose == "bathroom":
@@ -79,10 +105,14 @@ def _door_runs(
             if (local.hour >= 22 or local.hour < 2) and (b - a) > timedelta(hours=4):
                 if rng.random() < 0.6:
                     shut.append((a, b))
-    shut = merge(shut)
+    # One that would be opened by someone walking in stays shut if they came another way.
+    others = set(history.entries) - set(through)
+    shut = merge(
+        (a, next((t for t in through if t > b), end) if b in others else b)
+        for a, b in shut
+    )
     opened = complement(shut, start, end)
-    crossings = sorted([*history.entries, *history.exits])
-    opened += [(at, at + moment) for at in crossings]
+    opened += [(at, at + moment) for at in through]
     return _alternating(opened, start, end)
 
 

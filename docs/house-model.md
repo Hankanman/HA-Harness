@@ -258,6 +258,33 @@ bedroom:
 Both work with [`sees_still`](#losing-someone-who-sits-still), and leave every other
 sensor's history as it was.
 
+### Using a room without leaving it
+
+By default buttons are pressed and doors move as people walk in and out. People also do
+those things and stay. A room can say how often, in times an hour while someone awake is
+there, and where a door leads:
+
+```yaml
+kitchen:
+  sensors: {door: 2, button: 1, appliance: 2}
+  appliances: [kettle, lamp]
+  mid_stay: {button: 0.5, door_1: 0.2, appliance: {from: 0.1, to: 0.5}}
+  leads_to: {door_1: hall, door_2: elsewhere}
+```
+
+- **`mid_stay`** is for a `button`, a `door`, and an `appliance` that is a `kettle`,
+  `lamp` or `screen`. A button is pressed and a kettle boiled. A door, lamp or screen is
+  changed from however it was, four times in ten until they leave, and otherwise for eight
+  minutes or so. It is never within a minute of coming or going.
+- **`leads_to`** names the room on the other side of a door, which then opens only for
+  people going straight between the two. `elsewhere` is the garden: that door is shut,
+  except when someone in the room opens it, for well under a minute to several, at its
+  `mid_stay` rate or 0.3 times an hour. A door without `leads_to` opens for everyone who
+  comes or goes, and the entrance's first door is always the front door.
+
+People stay in the room throughout, so the truth doesn't change, and nor does any other
+sensor's history. The proportions are assumptions.
+
 ### Noise and drift
 
 Two CO2 sensors side by side don't agree. Each reading is a little off (noise),

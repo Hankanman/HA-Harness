@@ -38,13 +38,28 @@ from ..profiles import (
     fitted_entities,
 )
 from ..spans import merge
-from ..timeline import Presence, Segment, area_presence, entries, exits, front_door
+from ..timeline import (
+    ELSEWHERE,
+    Presence,
+    Segment,
+    area_presence,
+    entries,
+    exits,
+    front_door,
+)
 from . import environment
 from .model import SAMPLE_INTERVAL, STEP, AreaHistory, Run, SensorHistory
 from .sensors.appliances import _appliance_runs, _media_runs, _switched_on
 from .sensors.faults import _flapping, _loses_presence, _timer_spans
-from .sensors.fixtures import _button_runs, _cover_runs, _door_runs, _lock_runs
+from .sensors.fixtures import (
+    _button_runs,
+    _cover_runs,
+    _door_runs,
+    _lock_runs,
+    door_between_runs,
+)
 from .sensors.furniture import _activities, _desk_runs, _pad_runs, _seat_runs
+from .sensors.midstay import back_door_runs, used_mid_stay
 from .sensors.numeric import _power_samples, _wifi_samples
 from .sensors.presence import _mmwave_runs, _pir_runs
 from .signals import (
@@ -182,7 +197,10 @@ def _draw_runs(
     elif spec.model == MODEL_BUTTON and lived_in:
         sensor.runs = _button_runs(spec, history, rng)
     elif spec.model == MODEL_DOOR and lived_in:
+        # Drawn even if it isn't used: the room's others draw from the same stream.
         sensor.runs = _door_runs(spec, history, rng, index)
+        if spec.leads_to is not None and spec.leads_to != ELSEWHERE:
+            sensor.runs = door_between_runs(history, spec.leads_to, seed, entity_id)
     elif spec.model == MODEL_APPLIANCE and lived_in:
         sensor.runs = _appliance_runs(spec, history, rng, index, seed)
     elif spec.model == MODEL_MEDIA and lived_in:
@@ -290,6 +308,11 @@ def _generate_sensor(
 
     _draw_runs(sensor, spec, history, rng, head_count, index, seed)
     _add_pulses(sensor, spec, history, rng, index)
+    if spec.leads_to == ELSEWHERE:
+        sensor.runs = back_door_runs(spec, history, seed, entity_id)
+    elif spec.mid_stay is not None:
+        kind = dict(enumerate(history.area.appliances, start=1)).get(index)
+        sensor.runs = used_mid_stay(sensor.runs, spec, history, kind, seed, entity_id)
     if fault is not None:
         _apply_fault(sensor, spec, fault, history, fault_rng)
 

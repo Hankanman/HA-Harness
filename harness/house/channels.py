@@ -196,6 +196,10 @@ class ChannelSpec:
             stopped moving, in minutes; ``None`` for one that never loses them.
         covers: The parts of the room an mmWave sees (``SPOTS``); empty for all.
         used_by: Whose seat or computer it is, by id; ``None`` for anyone's.
+        mid_stay: How many times an hour someone awake in the room uses it and
+            stays there; ``None`` for never.
+        leads_to: For a door, the room on the other side, or ``elsewhere`` for
+            the garden; ``None`` where it is the room's only way in.
         extra_states: Other idle states the helper offers (a blind is
             ``closed`` or ``open``).
         activity: The household activity (a segment label such as ``"work"``)
@@ -244,6 +248,8 @@ class ChannelSpec:
     sees_still: float | None = None
     covers: tuple[str, ...] = ()
     used_by: str | None = None
+    mid_stay: float | None = None
+    leads_to: str | None = None
 
     @property
     def is_numeric(self) -> bool:
@@ -591,6 +597,17 @@ SPOTS = (BED, DESK, SEATS)
 OWNED_CHANNELS = frozenset(
     kind for kind, spec in CHANNELS.items() if spec.model in (MODEL_DESK, MODEL_SEAT)
 )
+
+#: The kinds someone can use while they stay in the room, and the appliances.
+MID_STAY_CHANNELS = frozenset(
+    kind
+    for kind, spec in CHANNELS.items()
+    if spec.model in (MODEL_APPLIANCE, MODEL_BUTTON, MODEL_DOOR)
+)
+MID_STAY_APPLIANCES = frozenset({APPLIANCE_KETTLE, APPLIANCE_LAMP, APPLIANCE_SCREEN})
+#: How often someone in the room opens a door to the garden, in times an hour,
+#: unless the house says.
+ELSEWHERE_DOOR_RATE = 0.3
 
 #: The kinds whose noise and drift a house can set.
 AIR_CHANNELS = frozenset(
