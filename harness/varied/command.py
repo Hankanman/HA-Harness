@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 from typing import Any
 
-from . import invent
+from . import LEVELS, PLAIN, invent
 
 
 def _count(text: str) -> int:
@@ -19,6 +19,18 @@ def _count(text: str) -> int:
     if value < 1:
         raise argparse.ArgumentTypeError(f"must be 1 or more, not {value}")
     return value
+
+
+def add_sensors_argument(parser: argparse.ArgumentParser) -> None:
+    """Add ``--sensors``."""
+    _ = parser.add_argument(
+        "--sensors",
+        choices=LEVELS,
+        default=PLAIN,
+        help="how good a made-up house's presence sensors are: plain ones never lose "
+        "anyone awake, mild ones now and then, rough ones often; the house and the "
+        "people stay the same (default: plain)",
+    )
 
 
 def add_command(subparsers: Any) -> None:
@@ -36,6 +48,7 @@ def add_command(subparsers: Any) -> None:
         default=1,
         help="how many, one per seed counting up from --seed (default: 1)",
     )
+    add_sensors_argument(parser)
     parser.set_defaults(func=cmd_invent)
 
 
@@ -52,7 +65,7 @@ def cmd_invent(args: argparse.Namespace) -> int:
     try:
         folder.mkdir(parents=True, exist_ok=True)
         for path, seed in houses.items():
-            _ = path.write_text(invent(seed), encoding="utf-8")
+            _ = path.write_text(invent(seed, args.sensors), encoding="utf-8")
             print(path)
     except OSError as err:
         print(f"error: {err.filename}: {err.strerror}", file=sys.stderr)

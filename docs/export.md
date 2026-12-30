@@ -17,6 +17,10 @@ For houses that differ too, ask for [made-up ones](houses.md#made-up-houses):
 harness export dataset --varied 2000 --days 60
 ```
 
+Add `--sensors rough` for [presence sensors that lose
+people](houses.md#imperfect-presence-sensors), as real ones do. The manifest says which was
+used.
+
 Home `varied-1240` is the house `harness invent` makes from seed 1240, lived under
 the same seed.
 

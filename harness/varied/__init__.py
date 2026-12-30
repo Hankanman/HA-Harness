@@ -17,6 +17,7 @@ from typing import Any, override
 import yaml
 
 from .family import move_in
+from .imperfect import LEVELS, PLAIN, imperfect
 from .people import live_in
 from .rooms import build
 from .sensors import fit
@@ -34,11 +35,13 @@ class _Plain(yaml.SafeDumper):
         return True
 
 
-def invent(seed: int) -> str:
+def invent(seed: int, sensors: str = PLAIN) -> str:
     """A house, as the text of a profile file.
 
     Args:
         seed: Which house.
+        sensors: One of ``LEVELS``: how good its presence sensors are. It is the
+            same house, with the same people, whichever.
 
     Returns:
         YAML that ``harness.house.loader.load_text`` takes, with the house
@@ -71,6 +74,7 @@ def invent(seed: int) -> str:
     }
     if fitted.downtime:
         data["downtime"] = fitted.downtime
+    imperfect(data, sensors, stream(f"imperfect:{sensors}"))
     body = yaml.dump(
         data,
         Dumper=_Plain,
@@ -79,9 +83,11 @@ def invent(seed: int) -> str:
         allow_unicode=True,
         width=100,
     )
+    given = "" if sensors == PLAIN else f", with {sensors} sensors"
     return (
-        f"# Made up by `harness invent` from seed {seed}. Nobody lives here.\n\n{body}"
+        f"# Made up by `harness invent` from seed {seed}{given}. Nobody lives here."
+        f"\n\n{body}"
     )
 
 
-__all__ = ["GENERATOR", "invent"]
+__all__ = ["GENERATOR", "LEVELS", "PLAIN", "invent"]

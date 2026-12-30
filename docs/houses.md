@@ -307,6 +307,27 @@ The same seed gives the same house. They differ in:
 - **how good they are**: hold times, noise, drift, faults, untidy names, and
   sometimes a Home Assistant that is off now and then.
 
+### Imperfect presence sensors
+
+By default a made-up house's mmWaves never lose anyone who is awake. With `--sensors
+mild` or `--sensors rough` they are more like real ones:
+
+```bash
+harness invent rough --count 20 --sensors rough
+```
+
+- each has its own [`sees_still`](house-model.md#losing-someone-who-sits-still): around
+  45 minutes for `mild`, and around 7 for `rough`, where they run from nearly perfect to
+  one in ten that only sees people stir;
+- some [cover part of the room](house-model.md#sensors-that-see-different-things), and
+  some have another mmWave, a bed pad, a sofa, chair or computer sensor beside them.
+
+It is the same house with the same people, who live the same days, so you can compare
+good sensors with bad ones. A room's other sensors stay as they are, but for the noise of
+its temperature, humidity and CO2 where a second mmWave is added. Keep a seed's plain,
+mild and rough homes on the same side of a split: they are one home, though their `like`
+can differ.
+
 The proportions are believable guesses, not taken from any survey of homes. No
 real home was used.
 
