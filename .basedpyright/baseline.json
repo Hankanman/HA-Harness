@@ -1282,14 +1282,6 @@
                     "endColumn": 13,
                     "lineCount": 1
                 }
-            },
-            {
-                "code": "reportUnusedFunction",
-                "range": {
-                    "startColumn": 4,
-                    "endColumn": 16,
-                    "lineCount": 1
-                }
             }
         ],
         "./harness/history/signals.py": [

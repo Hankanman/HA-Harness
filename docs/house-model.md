@@ -286,6 +286,25 @@ bedroom:
 Both work with [`sees_still`](#losing-someone-who-sits-still), and leave every other
 sensor's history as it was.
 
+### Seeing into the next room
+
+In an open-plan space, or through a wide opening, a sensor sees people in the room next
+to its own as well. A room can say which of its PIRs and mmWaves do, and where:
+
+```yaml
+kitchen:
+  sensors: {motion: 1, mmwave: 1}
+  sees_into: {mmwave_1: [dining_room]}
+dining_room:
+  sensors: {mmwave: 1}
+  sees_into: {mmwave_1: [kitchen]}
+```
+
+It sees the other room as well as its own, with the same hold time and the same faults.
+`covers` is only for its own room. It works one way unless both rooms say so. The truth
+stays who is in the room itself, so such a sensor is right that someone is there and wrong
+about where, and every other sensor's history stays as it was.
+
 ### Using a room without leaving it
 
 By default buttons are pressed and doors move as people walk in and out. People also do

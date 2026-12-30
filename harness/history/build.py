@@ -33,6 +33,7 @@ from ..profiles import (
     MODEL_WIFI,
     PULSE_CROSSING,
     PULSE_ENTRY,
+    AreaSpec,
     ChannelSpec,
     Profile,
     fitted_entities,
@@ -176,7 +177,7 @@ def _draw_runs(
 
     lived_in = history.residents is not None
     if spec.model == MODEL_PIR:
-        sensor.runs = _pir_runs(spec, history, rng)
+        sensor.runs = _pir_runs(spec, history, rng, seed, entity_id)
     elif spec.model == MODEL_MMWAVE:
         sensor.runs = _mmwave_runs(spec, history, rng, seed, entity_id)
     elif spec.model == MODEL_DESK and lived_in:
@@ -387,14 +388,22 @@ def generate(
             time_zone=time_zone,
         )
         if people is not None:
-            history.presence = area_presence(people, area.slug)
-            history.occupied = _merge_presence(history.presence)
-            history.entries = entries(people, area.slug)
-            history.exits = exits(people, area.slug)
+            _live_in(history, people, pet)
             history.departures = departures
-            history.people = people
             history.residents = profile.household
-            history.pet = [s for s in pet if s.place == area.slug]
+            for slug in {s for seen in area.sees_into.values() for s in seen}:
+                other = next(
+                    (a for a in profile.areas if a.slug == slug),
+                    AreaSpec(slug=slug, name=slug, purpose="", channels={}),
+                )
+                history.beside[slug] = AreaHistory(
+                    area=other,
+                    area_name=other.name,
+                    start=window_start,
+                    end=window_end,
+                    time_zone=time_zone,
+                )
+                _live_in(history.beside[slug], people, pet)
         else:
             assert area.occupancy is not None  # Profile checks this.
             history.occupied = [
@@ -445,6 +454,19 @@ def generate(
             history.activities.update(_washing(history))
         histories[area.slug] = history
     return histories
+
+
+def _live_in(
+    history: AreaHistory, people: dict[str, list[Segment]], pet: list[Segment]
+) -> None:
+    """Fill in who was in a room, and when they came and went."""
+    slug = history.area.slug
+    history.presence = area_presence(people, slug)
+    history.occupied = _merge_presence(history.presence)
+    history.entries = entries(people, slug)
+    history.exits = exits(people, slug)
+    history.people = people
+    history.pet = [s for s in pet if s.place == slug]
 
 
 def _washing(history: AreaHistory) -> dict[str, list[tuple[datetime, datetime]]]:

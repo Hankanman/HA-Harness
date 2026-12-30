@@ -147,6 +147,7 @@ def _answers(profile: Profile) -> dict[str, Any]:
                     else None
                 ),
                 "covers": list(area.covers.get(f"{channel}:{index}", ())) or None,
+                "sees_into": list(area.sees_into.get(f"{channel}:{index}", ())) or None,
                 "used_by": area.used_by.get(f"{channel}:{index}"),
                 "mid_stay": area.mid_stay.get(f"{channel}:{index}"),
                 "leads_to": area.leads_to.get(f"{channel}:{index}"),
