@@ -655,7 +655,7 @@ LEFT_ON_CHANNELS = frozenset(
 MID_STAY_CHANNELS = frozenset(
     kind
     for kind, spec in CHANNELS.items()
-    if spec.model in (MODEL_APPLIANCE, MODEL_BUTTON, MODEL_DOOR)
+    if spec.model in (MODEL_APPLIANCE, MODEL_BUTTON, MODEL_DOOR) or kind == "window"
 )
 MID_STAY_APPLIANCES = frozenset({APPLIANCE_KETTLE, APPLIANCE_LAMP, APPLIANCE_SCREEN})
 #: How often someone in the room opens a door to the garden, in times an hour,

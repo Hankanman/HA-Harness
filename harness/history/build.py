@@ -62,7 +62,7 @@ from .sensors.fixtures import (
 )
 from .sensors.furniture import _activities, _desk_runs, _pad_runs, _seat_runs
 from .sensors.left_on import for_one, left_on
-from .sensors.midstay import back_door_runs, used_mid_stay
+from .sensors.midstay import back_door_runs, used_mid_stay, window_runs
 from .sensors.numeric import _power_samples, _wifi_samples
 from .sensors.presence import _mmwave_runs, _pir_runs
 from .signals import (
@@ -328,6 +328,8 @@ def _generate_sensor(
         )
     if spec.leads_to == ELSEWHERE:
         sensor.runs = back_door_runs(spec, history, seed, entity_id)
+    elif spec.mid_stay is not None and spec.device_class == "window":
+        sensor.runs = window_runs(spec, history, seed, entity_id)
     elif spec.mid_stay is not None:
         kind = dict(enumerate(history.area.appliances, start=1)).get(index)
         sensor.runs = used_mid_stay(sensor.runs, spec, history, kind, seed, entity_id)

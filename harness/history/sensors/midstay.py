@@ -33,6 +33,11 @@ _CHANGED = (8.0, 0.9)
 #: How long someone who steps outside leaves the door open, likewise.
 _OUTSIDE = (0.7, 1.1)
 
+#: How long a window is open for, likewise, and how often whoever opened it shuts it
+#: before they go.
+_AIRING = (45.0, 0.9)
+_SHUT_ON_LEAVING = 0.5
+
 
 def _moments(
     history: AreaHistory, per_hour: float, rng: random.Random
@@ -123,6 +128,41 @@ def used_mid_stay(
     return _alternating(active, history.start, history.end)
 
 
+def window_runs(
+    spec: ChannelSpec, history: AreaHistory, seed: int | str, entity_id: str
+) -> list[Run]:
+    """A window that someone in the room opens, and someone in the room shuts.
+
+    It is open for as long as they like, or until they go. If they go and leave it open,
+    it stays open until someone awake is there to shut it, a minute or few after they
+    walk in.
+    """
+    assert spec.mid_stay is not None
+    rng = random.Random(f"window:{seed}:{entity_id}:{history.start.isoformat()}")
+    middle, spread = _AIRING
+    awake = merge((p.start, p.end) for p in history.presence if p.awake > 0)
+    opened: list[Span] = []
+    for at, leaves in _moments(history, spec.mid_stay, rng):
+        shut = at + timedelta(minutes=middle * rng.lognormvariate(0, spread))
+        remembers = rng.random() < _SHUT_ON_LEAVING
+        settling = timedelta(minutes=rng.uniform(1, 5))
+        if opened and at < opened[-1][1]:
+            continue  # It is open already.
+        if shut >= leaves and remembers:
+            shut = leaves - _SETTLED / 2
+        elif shut >= leaves:
+            shut = next(
+                (
+                    max(shut, a + settling)
+                    for a, b in awake
+                    if a >= leaves and max(shut, a + settling) < b
+                ),
+                history.end,
+            )
+        opened.append((at, shut))
+    return _alternating(opened, history.start, history.end)
+
+
 def back_door_runs(
     spec: ChannelSpec, history: AreaHistory, seed: int | str, entity_id: str
 ) -> list[Run]:
@@ -140,4 +180,4 @@ def back_door_runs(
     return _alternating(opened, history.start, history.end)
 
 
-__all__ = ["back_door_runs", "used_mid_stay"]
+__all__ = ["back_door_runs", "used_mid_stay", "window_runs"]

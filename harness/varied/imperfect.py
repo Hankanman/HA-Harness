@@ -2,9 +2,12 @@
 
 ``imperfect`` takes a finished house and changes only what is fitted in rooms that
 have sensors already: how well each mmWave sees someone who sits still, which part of
-the room it covers, and what else beside it says someone is there. ``lifelike`` also has some see into the room next door,
-has some mmWaves flicker and some PIRs hold on again, and has people use doors, buttons and appliances while they stay in a room. Nobody's life
-and no room changes, so a seed's houses have the same truth at every level.
+the room it covers, and what else beside it says someone is there. Nobody's life and
+no room changes, so a seed's houses have the same truth at every level.
+
+``lifelike`` also has some mmWaves flicker, some PIRs hold on again and some of either
+see into the room next door; people use doors, windows, buttons and appliances while
+they stay in a room; and computers and consoles are left on.
 
 ``mild`` and ``rough`` are finished: results have been measured on them, so what is
 new goes in ``lifelike``.
@@ -145,7 +148,14 @@ def imperfect(house: dict[str, Any], level: str, rng: random.Random) -> None:
 
 
 #: How often someone uses each kind and stays, in times an hour: the middle room's.
-_MID_STAY = {"button": 0.4, "door": 0.15, "lamp": 0.25, "screen": 0.2, "kettle": 0.2}
+_MID_STAY = {
+    "button": 0.4,
+    "door": 0.15,
+    "lamp": 0.25,
+    "screen": 0.2,
+    "kettle": 0.2,
+    "window": 0.2,
+}
 
 
 def _lived_in(
@@ -155,6 +165,7 @@ def _lived_in(
     sensors: dict[str, int] = room["sensors"]
     names = {f"appliance_{n}": k for n, k in enumerate(room.get("appliances", []), 1)}
     names |= {k + "_1": k for k in ("button", "door") if k in sensors}
+    names |= {f"window_{n}": "window" for n in range(1, sensors.get("window", 0) + 1)}
     front = room.get("entrance", False)
     room["mid_stay"] = {
         name: round(min(10.0, _MID_STAY[kind] * rng.lognormvariate(0, 0.8)), 2)
