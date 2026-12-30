@@ -194,6 +194,8 @@ class ChannelSpec:
             few.
         sees_still: How long an mmWave typically goes on seeing someone who has
             stopped moving, in minutes; ``None`` for one that never loses them.
+        covers: The parts of the room an mmWave sees (``SPOTS``); empty for all.
+        used_by: Whose seat or computer it is, by id; ``None`` for anyone's.
         extra_states: Other idle states the helper offers (a blind is
             ``closed`` or ``open``).
         activity: The household activity (a segment label such as ``"work"``)
@@ -240,6 +242,8 @@ class ChannelSpec:
     noise: float | None = None
     drift: Drift | None = None
     sees_still: float | None = None
+    covers: tuple[str, ...] = ()
+    used_by: str | None = None
 
     @property
     def is_numeric(self) -> bool:
@@ -577,6 +581,15 @@ HOLD_CHANNELS = frozenset(
 #: The kinds a house can say lose someone who sits still.
 STILL_CHANNELS = frozenset(
     kind for kind, spec in CHANNELS.items() if spec.model == MODEL_MMWAVE
+)
+
+#: The parts of a room an mmWave can cover.
+BED, DESK, SEATS = "bed", "desk", "seats"
+SPOTS = (BED, DESK, SEATS)
+
+#: The kinds that can be one person's.
+OWNED_CHANNELS = frozenset(
+    kind for kind, spec in CHANNELS.items() if spec.model in (MODEL_DESK, MODEL_SEAT)
 )
 
 #: The kinds whose noise and drift a house can set.

@@ -251,11 +251,20 @@ def _dark_spans(history: AreaHistory) -> list[tuple[datetime, datetime]]:
     return spans
 
 
-def labelled_spans(history: AreaHistory, label: str) -> list[tuple[datetime, datetime]]:
-    """When someone in the area was doing ``label`` (dinner, breakfast)."""
+def labelled_spans(
+    history: AreaHistory, label: str, by: str | None = None
+) -> list[tuple[datetime, datetime]]:
+    """When someone in the area was doing ``label`` (dinner, breakfast).
+
+    Args:
+        history: The area.
+        label: What they were doing.
+        by: Only this person, by id; ``None`` for anyone.
+    """
     return merge(
         (segment.start, segment.end)
-        for timeline in history.people.values()
+        for slug, timeline in history.people.items()
+        if by is None or slug == by
         for segment in timeline
         if segment.place == history.area.slug and segment.label == label
     )
