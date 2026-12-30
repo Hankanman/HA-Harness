@@ -53,7 +53,9 @@ def _desk_runs(
     The room's own occupancy sensors see him throughout, which is the point:
     this one has gaps while he is still there.
     """
-    stays = labelled_spans(history, spec.activity) if spec.activity else []
+    stays = (
+        labelled_spans(history, spec.activity, spec.used_by) if spec.activity else []
+    )
     share = min(max(spec.p_active_occupied, 0.01), 0.99)
     seated_mean = spec.mean_active_minutes * 60.0
     away_mean = seated_mean * (1.0 - share) / share
@@ -176,7 +178,8 @@ def _seat_runs(
     about ``mean_active_minutes`` (they sit, get up, sit again, lean away),
     adding up to ``p_active_occupied`` of the stay, and it clears
     ``release_seconds`` after the weight goes. Whoever is in the room counts,
-    awake together or not, and a pet does not.
+    awake together or not, and a pet does not; if the seat is someone's
+    (``used_by``), only they do.
 
     Returns:
         Its runs, and the stays it was used in.
@@ -186,7 +189,14 @@ def _seat_runs(
     mean_on = spec.mean_active_minutes
     mean_off = mean_on * (1.0 - share) / share
     min_stay = timedelta(minutes=spec.min_stay_minutes)
-    awake = merge((p.start, p.end) for p in history.presence if p.awake > 0)
+    if spec.used_by is None:
+        awake = merge((p.start, p.end) for p in history.presence if p.awake > 0)
+    else:
+        awake = merge(
+            (s.start, s.end)
+            for s in history.people.get(spec.used_by, ())
+            if s.place == history.area.slug and not s.asleep and s.label != IN_BED
+        )
     used: list[tuple[datetime, datetime]] = []
     detected: list[tuple[datetime, datetime]] = []
     for a, b in awake:
